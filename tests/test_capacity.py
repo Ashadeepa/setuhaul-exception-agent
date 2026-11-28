@@ -150,10 +150,10 @@ def _add_eta(con, eid, sid, eta, now):
                    FROM shipments WHERE shipment_id=?""", (eid, sid, eta, now, sid))
 
 
-def test_facility_replan_suggests_profitable_swap(con, now):
+def test_facility_replan_suggests_profitable_move(con, now):
     """Two trucks, each comfortably booked when they held their slot. One then reports a later
-    ETA that makes it run past its own slot's start; the other reports an earlier one. The tool
-    must suggest swapping them, with the total wait it computes actually going down."""
+    ETA that makes it run past its own slot's start; the other reports an earlier one. The global
+    optimizer must find swapping them, with the total wait it computes actually going down."""
     _add_eta(con, "ETA-A1", "SHP1017", "2026-08-04T11:30:00+05:30", now)
     h1 = cap.hold_slot(con, "SHP1017", "SLOT-JAI-006", now)          # D1 13:00-14:00
     cap.confirm_booking(con, h1["hold_id"], now)
@@ -166,21 +166,76 @@ def test_facility_replan_suggests_profitable_swap(con, now):
     con.commit()
 
     before = [dict(r) for r in con.execute("SELECT * FROM appointments ORDER BY appointment_id")]
-    result = cap.suggest_facility_replan(con, "FAC-JAI-01", now)
+    result = cap.full_facility_replan(con, "FAC-JAI-01", now)
     after = [dict(r) for r in con.execute("SELECT * FROM appointments ORDER BY appointment_id")]
     assert before == after  # read-only: suggests, never books
 
-    match = next((s for s in result["suggestions"]
-                  if {s["shipment_a"], s["shipment_b"]} == {"SHP1017", "SHP1020"}), None)
-    assert match is not None
-    assert match["savings_min"] == 50.0
-    assert match["current_wait_total_min"] == 90.0 and match["new_wait_total_min"] == 40.0
-    assert match["a_moves_to"]["dock"] == "D1" and match["b_moves_to"]["dock"] == "D2"
+    # The seed data can independently have its own baseline moves (another truck's booking may
+    # already be marginal); check only what this test set up, not the facility-wide total.
+    moved = {m["shipment_id"]: m for m in result["moves"]}
+    assert {"SHP1017", "SHP1020"} <= moved.keys()
+    # SHP1020 (comfortably early) takes SHP1017's old slot, genuinely cutting its wait.
+    assert moved["SHP1020"]["to"]["slot_id"] == "SLOT-JAI-006"
+    assert moved["SHP1020"]["wait_before_min"] - moved["SHP1020"]["wait_after_min"] == 60.0
+    # SHP1017 (now running past its own slot's start) moves on to a different, reachable slot.
+    assert moved["SHP1017"]["was_already_infeasible"]
+    assert moved["SHP1017"]["to"]["slot_id"] != "SLOT-JAI-006"
 
 
-def test_facility_replan_no_suggestion_when_nothing_to_gain(con, now):
-    # With no change to any ETA, every truck is already at least as early as its own slot,
-    # so swapping any pair can only tie or lose: no suggestion should beat the status quo.
-    result = cap.suggest_facility_replan(con, "FAC-JAI-01", now)
-    assert all(s["savings_min"] > 0 for s in result["suggestions"])  # never suggests a non-improving swap
+def test_facility_replan_never_reports_fake_negative_savings(con, now):
+    # Whatever the seed data's own baseline looks like, the tool must never claim a move that
+    # makes the optimizer's own objective worse, and never invent a positive "before" number for
+    # a truck whose current slot wasn't reachable in the first place.
+    result = cap.full_facility_replan(con, "FAC-JAI-01", now)
     assert result["trucks_considered"] > 0
+    assert result["savings_min"] >= 0.0
+    for m in result["moves"]:
+        assert m["was_already_infeasible"] or m["wait_after_min"] <= m["wait_before_min"]
+
+    again = cap.full_facility_replan(con, "FAC-JAI-01", now)
+    assert again == result  # read-only and deterministic: same inputs, same plan
+
+
+def test_facility_replan_apply_executes_the_plan(con, now):
+    """Apply must actually move the trucks (through the normal hold+confirm path, so the booking
+    history and slot_claims look exactly like a driver's own rebooking), mark the new booking
+    SCHEDULING_TOOL, and leave nothing further to apply afterward."""
+    _add_eta(con, "ETA-A1", "SHP1017", "2026-08-04T11:30:00+05:30", now)
+    h1 = cap.hold_slot(con, "SHP1017", "SLOT-JAI-006", now)
+    cap.confirm_booking(con, h1["hold_id"], now)
+    _add_eta(con, "ETA-B1", "SHP1020", "2026-08-04T13:00:00+05:30", now)
+    h2 = cap.hold_slot(con, "SHP1020", "SLOT-JAI-021", now)
+    cap.confirm_booking(con, h2["hold_id"], now)
+    _add_eta(con, "ETA-A2", "SHP1017", "2026-08-04T13:35:00+05:30", now)
+    _add_eta(con, "ETA-B2", "SHP1020", "2026-08-04T12:15:00+05:30", now)
+    con.commit()
+
+    result = cap.apply_facility_replan(con, "FAC-JAI-01", now)
+    assert result["ok"]
+    applied = {a["shipment_id"] for a in result["applied"]}
+    assert {"SHP1017", "SHP1020"} <= applied  # may include an independent seed-data move too
+
+    a_appt = cap.current_appointment(con, "SHP1017")
+    b_appt = cap.current_appointment(con, "SHP1020")
+    assert b_appt["slot_id"] == "SLOT-JAI-006" and b_appt["booking_source"] == "SCHEDULING_TOOL"
+    assert a_appt["slot_id"] != "SLOT-JAI-006" and a_appt["booking_source"] == "SCHEDULING_TOOL"
+
+    again = cap.full_facility_replan(con, "FAC-JAI-01", now)
+    assert again["moves"] == []  # nothing left to improve
+
+
+def test_facility_replan_can_move_a_truck_into_a_free_slot(con, now):
+    """A truck running badly late for its own slot, with no other booked truck worth swapping
+    with, should still be moved into a free slot the global optimizer finds — something a
+    pairwise-only swap search would never do, since a free slot has no 'other truck' to swap with."""
+    _add_eta(con, "ETA-C1", "SHP1017", "2026-08-04T11:30:00+05:30", now)
+    h = cap.hold_slot(con, "SHP1017", "SLOT-JAI-006", now)  # D1 13:00-14:00
+    cap.confirm_booking(con, h["hold_id"], now)
+    _add_eta(con, "ETA-C2", "SHP1017", "2026-08-04T14:40:00+05:30", now)  # now badly late for 13:00
+    con.commit()
+
+    result = cap.full_facility_replan(con, "FAC-JAI-01", now)
+    match = next((m for m in result["moves"] if m["shipment_id"] == "SHP1017"), None)
+    assert match is not None
+    assert match["was_already_infeasible"]  # badly late means no honest "before" wait to compare to
+    assert match["to"]["slot_id"] != "SLOT-JAI-006"

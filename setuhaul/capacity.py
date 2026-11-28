@@ -616,49 +616,234 @@ def board(con: sqlite3.Connection, facility_id: str, now: str) -> dict:
 
 # --------------------------------------------------------------------------- facility-level scheduling tool (optional deliverable)
 
-def suggest_facility_replan(con: sqlite3.Connection, facility_id: str, now: str) -> dict:
-    """Read-only, facility-wide: look at every truck with a live booking and suggest dock/time
-    swaps between pairs of trucks that would cut total wait, each side still feasible for its
-    new dock and able to reach it in time. Suggests only — nothing is booked, held or cancelled.
-    A person decides whether to act on a suggestion (decision register 1: one driver's own
-    exception at a time is all the chat agent ever books; this is the separate facility view)."""
-    rules = facility_rules(con, facility_id)
-    candidates = []
+def _hungarian(cost: list[list[float]]) -> list[int]:
+    """Kuhn-Munkres minimum-cost assignment on a square matrix (padded with a large cost if not
+    square). Returns, for each row, the column it is assigned to. O(n^3), no dependency beyond
+    the standard library — fine at the small N (trucks per facility) this tool runs at."""
+    n = len(cost)
+    m = len(cost[0]) if n else 0
+    size = max(n, m)
+    big = 10 ** 9
+    c = [[cost[i][j] if i < n and j < m else big for j in range(size)] for i in range(size)]
+    u = [0.0] * (size + 1)
+    v = [0.0] * (size + 1)
+    p = [0] * (size + 1)
+    way = [0] * (size + 1)
+    for i in range(1, size + 1):
+        p[0] = i
+        j0 = 0
+        minv = [float("inf")] * (size + 1)
+        used = [False] * (size + 1)
+        while True:
+            used[j0] = True
+            i0, delta, j1 = p[j0], float("inf"), -1
+            for j in range(1, size + 1):
+                if used[j]:
+                    continue
+                cur = c[i0 - 1][j - 1] - u[i0] - v[j]
+                if cur < minv[j]:
+                    minv[j] = cur
+                    way[j] = j0
+                if minv[j] < delta:
+                    delta, j1 = minv[j], j
+            for j in range(size + 1):
+                if used[j]:
+                    u[p[j]] += delta
+                    v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while j0:
+            j1 = way[j0]
+            p[j0] = p[j1]
+            j0 = j1
+    assignment = [0] * size
+    for j in range(1, size + 1):
+        if p[j] - 1 < size:
+            assignment[p[j] - 1] = j - 1
+    return assignment[:n]
+
+
+def _replan_candidates(con: sqlite3.Connection, facility_id: str, now: str) -> list[dict]:
+    """Every truck eligible to be moved by the facility replan: a live, future, single-slot
+    booking the chat agent made. Multi-slot (long-unload) bookings stay out, to keep the
+    feasibility check simple."""
+    out = []
     for row in con.execute("SELECT shipment_id FROM shipments WHERE destination_facility_id=?", (facility_id,)):
         sid = row["shipment_id"]
         appt = current_appointment(con, sid)
         if not appt or appt["booking_source"] != "DRIVER_CHAT" or appt["slot_start_ts"] < now:
             continue
         if len(appointment_slots(con, appt["appointment_id"])) > 1:
-            continue  # keep multi-slot (long-unload) bookings out of pairwise swaps
+            continue
         snap = shipment_snapshot(con, sid, now)
-        ready = earliest_dock_start(snap, now)
-        dock = con.execute("SELECT * FROM docks WHERE dock_id=?", (appt["dock_id"],)).fetchone()
-        candidates.append({
-            "shipment_id": sid, "shipment": dict(snap["shipment"]), "dock": dock,
-            "dock_code": appt["dock_code"], "start": appt["slot_start_ts"], "end": appt["slot_end_ts"],
-            "ready": ready, "wait": max(0, clock.minutes_between(ready, appt["slot_start_ts"])),
+        if snap["eta"]["confidence"] == "LOW" and snap["yard_state"] == "ON_ROAD":
+            continue  # hold_slot's own precondition would refuse this truck for ANY slot, its own included
+        out.append({
+            "shipment_id": sid, "shipment": dict(snap["shipment"]), "ready": earliest_dock_start(snap, now),
+            "cur_slot": appt["slot_id"], "cur_dock_code": appt["dock_code"],
+            "cur_start": appt["slot_start_ts"], "cur_end": appt["slot_end_ts"],
         })
+    return out
 
-    suggestions = []
-    for i, a in enumerate(candidates):
-        for b in candidates[i + 1:]:
-            if dock_reasons(b["dock"], a["shipment"], rules) or dock_reasons(a["dock"], b["shipment"], rules):
+
+def _replan_slot_universe(con: sqlite3.Connection, facility_id: str, now: str, owned_slots: set) -> dict:
+    """Every slot a candidate truck could be assigned to: each candidate's own current slot, plus
+    every slot that is genuinely free right now (open, unclaimed, no dock event or overrun)."""
+    universe = {}
+    for sl in con.execute("""SELECT sl.slot_id, sl.dock_id, sl.slot_start_ts, sl.slot_end_ts, sl.slot_status,
+                                    d.dock_code, d.dock_type FROM appointment_slots sl
+                             JOIN docks d ON d.dock_id = sl.dock_id
+                             WHERE sl.facility_id=? AND sl.slot_end_ts > ?""", (facility_id, now)):
+        if sl["slot_id"] in owned_slots:
+            universe[sl["slot_id"]] = sl
+            continue
+        if sl["slot_status"] != "OPEN":
+            continue
+        if con.execute("SELECT 1 FROM slot_claims WHERE slot_id=?", (sl["slot_id"],)).fetchone():
+            continue  # held or booked by a truck outside the candidate set
+        if _event_overlap(con, sl["dock_id"], sl["slot_start_ts"], sl["slot_end_ts"]):
+            continue
+        universe[sl["slot_id"]] = sl
+    return universe
+
+
+def full_facility_replan(con: sqlite3.Connection, facility_id: str, now: str) -> dict:
+    """Read-only, facility-wide, every truck at once: the globally wait-minimising assignment of
+    trucks to slots (their own current slots, each other's, and any genuinely free slot),
+    computed with the Hungarian algorithm rather than pairwise swaps, so a 3-way (or larger)
+    reshuffle that no pairwise swap would find is still found. Suggests only — nothing is booked,
+    held or cancelled; `apply_facility_replan` executes it. A person decides whether to apply a
+    plan (decision register 1: the chat agent only ever books one driver's own exception; this
+    is the separate facility-wide view)."""
+    rules = facility_rules(con, facility_id)
+    candidates = _replan_candidates(con, facility_id, now)
+    if not candidates:
+        return {"facility_id": facility_id, "as_of": now, "trucks_considered": 0, "moves": [],
+                "total_wait_before_min": 0.0, "total_wait_after_min": 0.0, "savings_min": 0.0}
+
+    owned_slots = {t["cur_slot"] for t in candidates}
+    universe = _replan_slot_universe(con, facility_id, now, owned_slots)
+    slot_ids = list(universe.keys())
+
+    big = 10 ** 6
+    cost = []
+    for t in candidates:
+        row = []
+        for sid in slot_ids:
+            sl = universe[sid]
+            dock = con.execute("SELECT * FROM docks WHERE dock_id=?", (sl["dock_id"],)).fetchone()
+            if dock_reasons(dock, t["shipment"], rules):
+                row.append(big)
                 continue
-            if a["ready"] > b["start"] or b["ready"] > a["start"]:
-                continue  # one truck could not reach the other's slot in time
-            new_a_wait = max(0, clock.minutes_between(a["ready"], b["start"]))
-            new_b_wait = max(0, clock.minutes_between(b["ready"], a["start"]))
-            old_total, new_total = a["wait"] + b["wait"], new_a_wait + new_b_wait
-            if new_total < old_total:
-                suggestions.append({
-                    "swap": f"{a['shipment_id']} <-> {b['shipment_id']}",
-                    "shipment_a": a["shipment_id"], "shipment_b": b["shipment_id"],
-                    "a_moves_to": {"dock": b["dock_code"], "start_hhmm": clock.hhmm(b["start"])},
-                    "b_moves_to": {"dock": a["dock_code"], "start_hhmm": clock.hhmm(a["start"])},
-                    "current_wait_total_min": old_total, "new_wait_total_min": new_total,
-                    "savings_min": old_total - new_total,
-                })
-    suggestions.sort(key=lambda r: -r["savings_min"])
-    return {"facility_id": facility_id, "as_of": now, "trucks_considered": len(candidates),
-            "suggestions": suggestions[:10]}
+            # Same rule evaluate() uses for a brand new assignment (BEFORE_TRUCK_CAN_REACH_DOCK),
+            # applied uniformly including a truck's own current slot: a move goes through
+            # hold_slot -> evaluate() with no grace period, so staying must be held to the same
+            # bar, or this tool could propose a move that then fails when actually applied.
+            if t["ready"] > sl["slot_start_ts"]:
+                row.append(big)
+                continue
+            busy = dock_busy_until(con, sl["dock_id"], now, exclude_shipment=t["shipment_id"])
+            if busy and sl["slot_start_ts"] < busy and sl["slot_end_ts"] > now:
+                row.append(big)
+                continue
+            row.append(max(0.0, clock.minutes_between(t["ready"], sl["slot_start_ts"])))
+        cost.append(row)
+
+    assignment = _hungarian(cost)
+    moves, total_before, total_after = [], 0.0, 0.0
+    for i, t in enumerate(candidates):
+        own_idx = slot_ids.index(t["cur_slot"])
+        own_cost = cost[i][own_idx]
+        j = assignment[i]
+        after_wait = cost[i][j] if j < len(slot_ids) else big
+        # "Before" comes straight from the same matrix cell staying put would cost, so the
+        # optimum can never look worse than the status quo. When the truck's own slot no longer
+        # clears the bar at all (it is now running past what it can reach), there is no honest
+        # "before" number to show: treat it as already costing whatever the fix costs, so it
+        # shows as a move that was needed rather than a savings figure that isn't real.
+        before_wait = own_cost if own_cost < big else after_wait
+        total_before += before_wait
+        total_after += after_wait
+        if j >= len(slot_ids) or after_wait >= big:
+            continue  # no feasible slot anywhere for this truck; left where it is
+        new_sid = slot_ids[j]
+        if new_sid != t["cur_slot"]:
+            new_sl = universe[new_sid]
+            moves.append({
+                "shipment_id": t["shipment_id"],
+                "from": {"dock": t["cur_dock_code"], "start_hhmm": clock.hhmm(t["cur_start"]), "slot_id": t["cur_slot"]},
+                "to": {"dock": new_sl["dock_code"], "start_hhmm": clock.hhmm(new_sl["slot_start_ts"]), "slot_id": new_sid},
+                "wait_before_min": round(before_wait, 1), "wait_after_min": round(after_wait, 1),
+                "was_already_infeasible": own_cost >= big,
+            })
+    moves.sort(key=lambda m: -(m["wait_before_min"] - m["wait_after_min"]))
+    return {"facility_id": facility_id, "as_of": now, "trucks_considered": len(candidates), "moves": moves,
+            "total_wait_before_min": round(total_before, 1), "total_wait_after_min": round(total_after, 1),
+            "savings_min": round(total_before - total_after, 1)}
+
+
+def _vacate_current_appointment(con: sqlite3.Connection, shipment_id: str, now: str) -> str | None:
+    """Cancel a shipment's current appointment and free its slot(s), without booking anything new
+    yet. Returns the cancelled appointment_id (for relinking), or None if it had none. Used only to
+    break chains and cycles in a facility replan: a plan can send truck A into truck B's slot and B
+    into truck C's, so every slot the plan touches must be vacated before any of them is re-claimed."""
+    con.execute("BEGIN IMMEDIATE")
+    old = current_appointment(con, shipment_id)
+    if old:
+        con.execute("""UPDATE appointments SET appointment_status='CANCELLED', is_current=0,
+                           cancelled_at=?, cancellation_reason='Facility replan: reassigned to a better slot',
+                           updated_at=? WHERE appointment_id=?""", (now, now, old["appointment_id"]))
+        for sid in appointment_slots(con, old["appointment_id"]):
+            con.execute("DELETE FROM slot_claims WHERE slot_id=? AND claim_ref=?", (sid, old["appointment_id"]))
+    con.execute("COMMIT")
+    return old["appointment_id"] if old else None
+
+
+def apply_facility_replan(con: sqlite3.Connection, facility_id: str, now: str, *, actor: str = "ops") -> dict:
+    """Execute the current optimal plan. A plan can be a chain or a cycle (truck A into truck B's
+    old slot, B into C's, ...), so every move's current slot is vacated first, in one pass, before
+    any new slot is claimed — otherwise the first move in the list could be blocked by a slot a
+    later move hasn't freed yet. Each new slot is then claimed through the normal hold-then-confirm
+    path a driver's own rebooking uses, so it gets the same feasibility re-check and the same
+    slot_claims primary-key guarantee against a concurrent booking, and the appointment it replaces
+    is still linked correctly even though it was cancelled a step early. `booking_source=
+    'SCHEDULING_TOOL'` marks every moved appointment. Not one giant transaction across the whole
+    plan: if the world changed since the plan was computed and a later move turns out infeasible,
+    the truck it belongs to is re-held in its own original slot as a fallback, rather than left
+    with no booking at all; earlier moves already applied stay applied either way."""
+    plan = full_facility_replan(con, facility_id, now)
+    if not plan["moves"]:
+        return {"ok": True, "facility_id": facility_id, "as_of": now, "proposed_moves": 0,
+                "applied": [], "failed": [], "savings_min": 0.0}
+
+    replaced_by = {m["shipment_id"]: _vacate_current_appointment(con, m["shipment_id"], now) for m in plan["moves"]}
+
+    applied, failed = [], []
+    for m in plan["moves"]:
+        sid = m["shipment_id"]
+        h = hold_slot(con, sid, m["to"]["slot_id"], now, actor=actor)
+        r = confirm_booking(con, h["hold_id"], now, actor=actor, booking_source="SCHEDULING_TOOL") if h.get("ok") else h
+        if not r.get("ok"):
+            failed.append({"shipment_id": sid, "stage": "hold" if not h.get("ok") else "confirm",
+                           "code": r.get("code"), "message": r.get("message")})
+            fh = hold_slot(con, sid, m["from"]["slot_id"], now, actor=actor)  # fall back to its own old slot
+            if fh.get("ok"):
+                fr = confirm_booking(con, fh["hold_id"], now, actor=actor, booking_source="SCHEDULING_TOOL")
+                if fr.get("ok"):
+                    con.execute("UPDATE appointments SET replaced_appointment_id=? WHERE appointment_id=?",
+                               (replaced_by[sid], fr["appointment_id"]))
+                    con.commit()
+            continue
+        if replaced_by[sid]:
+            con.execute("UPDATE appointments SET replaced_appointment_id=? WHERE appointment_id=?",
+                       (replaced_by[sid], r["appointment_id"]))
+            con.commit()
+        applied.append({"shipment_id": sid, "dock": r["dock"], "start_hhmm": r["start_hhmm"]})
+        log(con, actor, "facility_replan_move", sid, "MOVED",
+            {"from": m["from"], "to": m["to"], "savings_min": round(m["wait_before_min"] - m["wait_after_min"], 1)})
+    return {"ok": not failed, "facility_id": facility_id, "as_of": now, "proposed_moves": len(plan["moves"]),
+            "applied": applied, "failed": failed,
+            "savings_min": plan["savings_min"] if not failed else None}

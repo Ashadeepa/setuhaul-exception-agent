@@ -137,10 +137,20 @@ def ops_board(facility_id: str = "FAC-JAI-01"):
 
 @app.get("/api/ops/replan")
 def ops_replan(facility_id: str = "FAC-JAI-01"):
-    """Optional scheduling tool: facility-wide swap suggestions. Read-only; books nothing."""
+    """Scheduling tool: the globally wait-minimising facility-wide plan. Read-only; books nothing."""
     con = _con()
     try:
-        return cap.suggest_facility_replan(con, facility_id, clock.now(con))
+        return cap.full_facility_replan(con, facility_id, clock.now(con))
+    finally:
+        con.close()
+
+
+@app.post("/api/ops/replan/apply")
+def ops_replan_apply(facility_id: str = "FAC-JAI-01"):
+    """Execute the current facility replan. Each move goes through the normal hold+confirm path."""
+    con = _con()
+    try:
+        return cap.apply_facility_replan(con, facility_id, clock.now(con))
     finally:
         con.close()
 

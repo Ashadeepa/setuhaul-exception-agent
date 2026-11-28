@@ -22,7 +22,7 @@
 
 ## 3. Prototype
 
-**How to run it (one command):** `make run` (creates a virtual environment, installs pinned versions, starts http://localhost:8000). Set `BEDROCK_MODEL_ID` + `AWS_REGION`, or `OPENROUTER_API_KEY`, in `.env` first (copy `.env.example`). `make test` runs all 104 tests with no AWS or network needed.
+**How to run it (one command):** `make run` (creates a virtual environment, installs pinned versions, starts http://localhost:8000). Set `BEDROCK_MODEL_ID` + `AWS_REGION`, or `OPENROUTER_API_KEY`, in `.env` first (copy `.env.example`). `make test` runs all 107 tests with no AWS or network needed.
 
 ## 4. Scenario run
 
@@ -42,12 +42,12 @@ Four drivers interleaved on one shared Jaipur schedule cover all six required po
 
 **Link:** https://github.com/Ashadeepa/setuhaul-exception-agent/blob/main/docs/client_readout.md
 
-**Optional scheduling tool:** Attempted, minimal scope. `cap.suggest_facility_replan` (`setuhaul/capacity.py`) looks across every truck with a live booking at a facility and suggests swapping two trucks' docks/times where that lowers both trucks' total wait and both sides stay feasible. Read-only: it never books, holds or cancels anything — a person decides. Ops panel: **Facility replan → Suggest replan** (`GET /api/ops/replan`). Tests: `tests/test_capacity.py::test_facility_replan_suggests_profitable_swap` and `test_facility_replan_no_suggestion_when_nothing_to_gain`.
+**Optional scheduling tool:** Attempted, full facility-wide version. `cap.full_facility_replan` (`setuhaul/capacity.py`) computes the globally wait-minimising assignment of every truck with a live booking at a facility to a dock/time — its own slot, another candidate truck's, or any genuinely free slot — via the Hungarian algorithm (hand-written, no new dependency), not just pairwise swaps. `cap.apply_facility_replan` executes a plan: each move goes through the normal hold-then-confirm path a driver's own rebooking uses (same feasibility re-check and `slot_claims` guarantee), marked `booking_source='SCHEDULING_TOOL'`; a plan that is a chain or cycle has every move's current slot vacated first so later moves aren't blocked by earlier ones. The chat agent is never given this as a tool — only the ops panel can trigger it (**Facility replan → Suggest replan / Apply replan**, `GET`/`POST /api/ops/replan[/apply]`) — so the model's own booking scope is unchanged. Tests: `tests/test_capacity.py`, `test_facility_replan_*` (profitable move, never reports fake negative savings, apply executes the plan, moves a truck into a free slot).
 
 ## What does not work yet
 
 - **Live run uses OpenRouter, not Bedrock.** Bedrock access was blocked by an AWS org policy during this submission; the real model calls went through OpenRouter instead. The Bedrock request format is still checked against AWS's own schema (`tests/test_bedrock_shape.py`), and `setuhaul/llm.py`'s `BedrockModel` works unchanged if Bedrock access is available.
 - **Escalations are not delivered.** They are recorded and shown in the ops panel for acknowledgement; no email or WhatsApp is sent.
-- **Facility replan is pairwise only.** It does not re-optimise more than two trucks at once, and multi-slot (long-unload) bookings are excluded from swap candidates.
+- **Facility replan applies moves one at a time, not in one giant transaction.** If the world changes mid-apply and a later move turns out infeasible, that truck falls back to its own original slot; multi-slot (long-unload) bookings and trucks whose ETA is still too low-confidence to rebook are excluded from the candidate set.
 - **SQLite means one running copy.** That is fine at SetuHaul's scale, but a multi-facility rollout would move the claims table to Postgres.
 - **Arrival times are the driver's word**, since there is no GPS. Driver wait is planned wait (arrival plus 15 minutes to slot start), not measured gate-in to dock-in.

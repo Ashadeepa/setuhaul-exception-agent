@@ -15,7 +15,7 @@ FDE Academy challenge, deliverable 3 (working prototype) and deliverable 5 (inte
 | 4 | Scenario run | Script [`scripts/scenario_run.py`](scripts/scenario_run.py), output [`docs/scenario_run.md`](docs/scenario_run.md); full live transcript of every use case (stands in for a recorded video) in [`docs/full_demo_transcript.md`](docs/full_demo_transcript.md) |
 | 5 | Integrity proof | [`tests/test_integrity.py`](tests/test_integrity.py), [`scripts/integrity_proof.py`](scripts/integrity_proof.py), result [`docs/integrity_result.md`](docs/integrity_result.md) |
 | 6 | Client readout | [`docs/client_readout.md`](docs/client_readout.md) |
-| + | Scheduling tool | [`setuhaul/capacity.py`](setuhaul/capacity.py) `suggest_facility_replan`, ops panel "Facility replan" button, `/api/ops/replan` |
+| + | Scheduling tool | [`setuhaul/capacity.py`](setuhaul/capacity.py) `full_facility_replan` / `apply_facility_replan` (Hungarian algorithm, multi-truck), ops panel "Facility replan" section, `/api/ops/replan` + `/api/ops/replan/apply` |
 
 Summary sheet: [`docs/SUBMISSION.md`](docs/SUBMISSION.md).
 
@@ -148,7 +148,7 @@ live only in the database.
 pytest -q
 ```
 
-103 tests, no AWS or network needed (a scripted model stands in for the real one):
+107 tests, no AWS or network needed (a scripted model stands in for the real one):
 
 - `tests/test_integrity.py` (**deliverable 5**). Seven trucks hold and confirm the same slot at the
   same instant, each on its own connection, released by a barrier. Run 20 times: every round has
@@ -247,21 +247,36 @@ The working database is rebuilt from `data/seed.db` on start (`SETUHAUL_RESET_ON
 ## Optional: facility replan tool
 
 Chat exceptions are one driver at a time; this is the facility-wide view a coordinator can check
-separately. `cap.suggest_facility_replan` (`setuhaul/capacity.py`) looks at every truck with a live
-booking at a facility and suggests swapping two trucks' docks/times where that lowers both trucks'
-total wait and both sides are still feasible for their new dock. It is read-only: it never holds,
-books or cancels anything, so a person decides whether to act. In the ops panel, **Facility
-replan → Suggest replan** calls it (`GET /api/ops/replan`); `tests/test_capacity.py` covers a
-genuine improving swap and that a non-improving swap is never suggested.
+separately. `cap.full_facility_replan` (`setuhaul/capacity.py`) looks at every truck with a live
+booking at a facility and computes the globally wait-minimising assignment of trucks to
+docks/times — each truck's own slot, any other candidate truck's, or any genuinely free slot —
+using the Hungarian algorithm (`cap._hungarian`, no external dependency), not just pairwise swaps:
+a 3-way or larger reshuffle that no pairwise search would find is still found. It is read-only:
+suggesting never holds, books or cancels anything. `cap.apply_facility_replan` executes the plan a
+person decided to act on: every move goes through the normal `hold_slot` → `confirm_booking` path a
+driver's own rebooking uses (same feasibility re-check, same `slot_claims` primary-key guarantee),
+marked `booking_source='SCHEDULING_TOOL'`. Because a plan can be a chain or a cycle (truck A into
+truck B's old slot, B into C's), every move's current slot is vacated in one pass before any new
+slot is claimed, and the appointment each move replaces is still linked correctly. The chat agent
+is never given this as a tool — only the ops panel can trigger it (**Facility replan → Suggest
+replan** / **Apply replan**, `GET`/`POST /api/ops/replan[/apply]`) — so the model's own booking
+scope is unchanged: it still only ever acts on one driver's own exception.
 
 This matters most after a booking goes stale: a truck that reported a comfortable ETA when it held
 its slot can later report a worse one and now be running past its own slot's start, while another
-truck with room to spare sits in a later slot. `find_slot_options` never sees this, because it only
-looks at one shipment at a time; this tool is what catches it.
+truck with room to spare sits in a later slot, or a slot is sitting free. `find_slot_options` never
+sees this, because it only looks at one shipment at a time; this tool is what catches it.
 
-Known limits: pairwise swaps only (not a full facility re-optimisation across more than two trucks
-at once), and multi-slot (long-unload) bookings are left out of swap candidates to keep the
-feasibility check simple.
+`tests/test_capacity.py` covers: a genuine 2-truck improvement, that a non-improving reassignment
+is never suggested (and the optimum never looks worse than the status quo), applying a plan end to
+end, and moving a truck into a previously-free slot that a pairwise-only search would never find.
+
+Known limits: applying a plan is not one giant atomic transaction across every move — if the world
+changes mid-apply and a later move turns out infeasible, that truck falls back to its own original
+slot rather than being left with none, but earlier moves already applied stay applied; and
+multi-slot (long-unload) bookings, and trucks whose ETA is still too low-confidence to rebook at
+all, are left out of the candidate set to keep the feasibility check aligned with what the rest of
+the system already enforces.
 
 ## Project layout
 
@@ -308,6 +323,6 @@ Python 3.11 or newer (developed on 3.13). Pinned in `requirements.txt` and `requ
 - Escalation delivery is simulated: a record is queued for a named contact and shown in the ops panel.
   Nothing is emailed.
 - Gurugram has slots but almost no shipments, so it is only checked for staying separate from Jaipur.
-- The optional facility-level scheduling tool (`suggest_facility_replan`) only suggests pairwise
-  dock/time swaps between two trucks at a time, read-only; it does not auto-book anything, and it
-  does not re-plan more than two trucks at once.
+- The optional facility-level scheduling tool (`full_facility_replan` / `apply_facility_replan`)
+  re-optimises every truck at a facility at once, but applying a plan is not one giant atomic
+  transaction across every move (see "Optional: facility replan tool" above).
