@@ -4,9 +4,9 @@
 
 **Repo link:** https://github.com/Ashadeepa/setuhaul-exception-agent
 
-**Live demo link (if deployed):** Not deployed yet. Deploy guide: [`deploy/DEPLOY.md`](https://github.com/Ashadeepa/setuhaul-exception-agent/blob/main/deploy/DEPLOY.md) (AWS ECS Express Mode, password-protected).
+**Live demo link (if deployed):** https://se-19792574b11348ba9b457499b4c5f1d4.ecs.us-east-1.on.aws/ (AWS ECS Express Mode, us-east-1; password-protected, password shared separately). Deployed with `make deploy`; guide in [`deploy/DEPLOY.md`](https://github.com/Ashadeepa/setuhaul-exception-agent/blob/main/deploy/DEPLOY.md).
 
-**Stack used:** Python 3.13, FastAPI, SQLite (system of record), AWS Bedrock (Claude, Converse API with tool use), Upstash Redis for conversation memory (optional; SQLite by default), plain HTML/JavaScript chat and ops panel, pytest. Hosting: Docker on AWS ECS Express Mode. Library versions are pinned in the README and `requirements.txt`.
+**Stack used:** Python 3.13, FastAPI, SQLite (system of record), Amazon Bedrock (Claude, Converse API with tool use), Upstash Redis for conversation memory (optional; SQLite by default), plain HTML/JavaScript chat and ops panel, pytest. Hosting: Docker on AWS ECS Express Mode. Library versions are pinned in the README and `requirements.txt`.
 
 ## 1. Problem Definition Sheet and data audit
 
@@ -46,8 +46,7 @@ Four drivers interleaved on one shared Jaipur schedule cover all six required po
 
 ## What does not work yet
 
-- **Not yet run against live Bedrock.** All tests and the committed scenario run use a scripted stand-in for the model. The Bedrock request format is checked against AWS's own schema, and `make scenario-live` and `make evals` are ready to run with a model ID.
-- **Not deployed.** The Docker image and the ECS Express Mode steps are written but not yet built or run.
+- **Automated runs use a scripted model.** The live demo uses Claude on Bedrock, but all tests and the committed scenario run use a scripted stand-in so they run without AWS. The Bedrock request format is checked against AWS's own schema; `make scenario-live` and `make evals` run the same checks against Bedrock.
 - **Escalations are not delivered.** They are recorded and shown in the ops panel for acknowledgement; no email or WhatsApp is sent.
 - **One driver at a time.** There is no facility-wide re-planning (the optional scheduling tool).
 - **Upstash memory** is written against Upstash's REST API and unit-tested with a fake server, but not run against a real Upstash database.
