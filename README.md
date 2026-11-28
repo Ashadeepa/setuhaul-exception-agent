@@ -220,7 +220,7 @@ setuhaul/
   static/        one-page chat and ops panel
 evals/           eval cases, graders, runner, optional judge
 data/seed.db     the snapshot from the data package
-docs/            data audit queries, constraint probe, database guide
+docs/            decision register, data audit queries, constraint probe, database guide
 deploy/          AWS ECS Express Mode guide and IAM policy
 Dockerfile       one container, port 8080
 tests/
