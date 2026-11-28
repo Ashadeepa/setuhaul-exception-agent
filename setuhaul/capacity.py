@@ -612,3 +612,53 @@ def board(con: sqlite3.Connection, facility_id: str, now: str) -> dict:
                      "start": clock.hhmm(sl["slot_start_ts"]), "end": clock.hhmm(sl["slot_end_ts"]),
                      "past": sl["slot_end_ts"] <= now, "state": state, "shipment_id": who})
     return {"facility_id": facility_id, "as_of": now, "slots": rows}
+
+
+# --------------------------------------------------------------------------- facility-level scheduling tool (optional deliverable)
+
+def suggest_facility_replan(con: sqlite3.Connection, facility_id: str, now: str) -> dict:
+    """Read-only, facility-wide: look at every truck with a live booking and suggest dock/time
+    swaps between pairs of trucks that would cut total wait, each side still feasible for its
+    new dock and able to reach it in time. Suggests only — nothing is booked, held or cancelled.
+    A person decides whether to act on a suggestion (decision register 1: one driver's own
+    exception at a time is all the chat agent ever books; this is the separate facility view)."""
+    rules = facility_rules(con, facility_id)
+    candidates = []
+    for row in con.execute("SELECT shipment_id FROM shipments WHERE destination_facility_id=?", (facility_id,)):
+        sid = row["shipment_id"]
+        appt = current_appointment(con, sid)
+        if not appt or appt["booking_source"] != "DRIVER_CHAT" or appt["slot_start_ts"] < now:
+            continue
+        if len(appointment_slots(con, appt["appointment_id"])) > 1:
+            continue  # keep multi-slot (long-unload) bookings out of pairwise swaps
+        snap = shipment_snapshot(con, sid, now)
+        ready = earliest_dock_start(snap, now)
+        dock = con.execute("SELECT * FROM docks WHERE dock_id=?", (appt["dock_id"],)).fetchone()
+        candidates.append({
+            "shipment_id": sid, "shipment": dict(snap["shipment"]), "dock": dock,
+            "dock_code": appt["dock_code"], "start": appt["slot_start_ts"], "end": appt["slot_end_ts"],
+            "ready": ready, "wait": max(0, clock.minutes_between(ready, appt["slot_start_ts"])),
+        })
+
+    suggestions = []
+    for i, a in enumerate(candidates):
+        for b in candidates[i + 1:]:
+            if dock_reasons(b["dock"], a["shipment"], rules) or dock_reasons(a["dock"], b["shipment"], rules):
+                continue
+            if a["ready"] > b["start"] or b["ready"] > a["start"]:
+                continue  # one truck could not reach the other's slot in time
+            new_a_wait = max(0, clock.minutes_between(a["ready"], b["start"]))
+            new_b_wait = max(0, clock.minutes_between(b["ready"], a["start"]))
+            old_total, new_total = a["wait"] + b["wait"], new_a_wait + new_b_wait
+            if new_total < old_total:
+                suggestions.append({
+                    "swap": f"{a['shipment_id']} <-> {b['shipment_id']}",
+                    "shipment_a": a["shipment_id"], "shipment_b": b["shipment_id"],
+                    "a_moves_to": {"dock": b["dock_code"], "start_hhmm": clock.hhmm(b["start"])},
+                    "b_moves_to": {"dock": a["dock_code"], "start_hhmm": clock.hhmm(a["start"])},
+                    "current_wait_total_min": old_total, "new_wait_total_min": new_total,
+                    "savings_min": old_total - new_total,
+                })
+    suggestions.sort(key=lambda r: -r["savings_min"])
+    return {"facility_id": facility_id, "as_of": now, "trucks_considered": len(candidates),
+            "suggestions": suggestions[:10]}

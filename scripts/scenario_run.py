@@ -192,7 +192,7 @@ def run(live: bool, out: Path) -> dict:
     baseline = {r["appointment_id"]: (r["shipment_id"], r["appointment_status"]) for r in con.execute(
         "SELECT appointment_id, shipment_id, appointment_status FROM appointments")}
     threads, turns_by_driver, log = {}, {}, []
-    model = llm.CountingModel(llm.BedrockModel()) if live else None
+    model = llm.CountingModel(llm.get_model()) if live else None
     started = time.time()
     for step in SCRIPT:
         if step[0] == "note":

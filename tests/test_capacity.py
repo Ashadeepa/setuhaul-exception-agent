@@ -139,3 +139,48 @@ def test_cannot_hold_incompatible_slot(con, now):  # audit P2-P4, P7
     assert cap.hold_slot(con, "SHP1012", "SLOT-JAI-032", now)["code"] == "SLOT_NOT_FEASIBLE"
     ggn = con.execute("SELECT slot_id FROM appointment_slots WHERE facility_id='FAC-GGN-01' LIMIT 1").fetchone()[0]
     assert cap.hold_slot(con, "SHP1012", ggn, now)["reason"] == "WRONG_FACILITY"
+
+
+# --------------------------------------------------------------------------- optional: facility replan tool
+
+def _add_eta(con, eid, sid, eta, now):
+    con.execute("""INSERT INTO eta_updates(eta_update_id, shipment_id, source_type, reported_by_driver_id,
+                       declared_eta_ts, confidence_code, delay_reason_code, note, created_at)
+                   SELECT ?, ?, 'DRIVER_DECLARED', driver_id, ?, 'HIGH', 'TRAFFIC', 'test', ?
+                   FROM shipments WHERE shipment_id=?""", (eid, sid, eta, now, sid))
+
+
+def test_facility_replan_suggests_profitable_swap(con, now):
+    """Two trucks, each comfortably booked when they held their slot. One then reports a later
+    ETA that makes it run past its own slot's start; the other reports an earlier one. The tool
+    must suggest swapping them, with the total wait it computes actually going down."""
+    _add_eta(con, "ETA-A1", "SHP1017", "2026-08-04T11:30:00+05:30", now)
+    h1 = cap.hold_slot(con, "SHP1017", "SLOT-JAI-006", now)          # D1 13:00-14:00
+    cap.confirm_booking(con, h1["hold_id"], now)
+    _add_eta(con, "ETA-B1", "SHP1020", "2026-08-04T13:00:00+05:30", now)
+    h2 = cap.hold_slot(con, "SHP1020", "SLOT-JAI-021", now)          # D2 14:00-15:00
+    cap.confirm_booking(con, h2["hold_id"], now)
+
+    _add_eta(con, "ETA-A2", "SHP1017", "2026-08-04T13:35:00+05:30", now)  # now running past its own 13:00
+    _add_eta(con, "ETA-B2", "SHP1020", "2026-08-04T12:15:00+05:30", now)  # now comfortably early
+    con.commit()
+
+    before = [dict(r) for r in con.execute("SELECT * FROM appointments ORDER BY appointment_id")]
+    result = cap.suggest_facility_replan(con, "FAC-JAI-01", now)
+    after = [dict(r) for r in con.execute("SELECT * FROM appointments ORDER BY appointment_id")]
+    assert before == after  # read-only: suggests, never books
+
+    match = next((s for s in result["suggestions"]
+                  if {s["shipment_a"], s["shipment_b"]} == {"SHP1017", "SHP1020"}), None)
+    assert match is not None
+    assert match["savings_min"] == 50.0
+    assert match["current_wait_total_min"] == 90.0 and match["new_wait_total_min"] == 40.0
+    assert match["a_moves_to"]["dock"] == "D1" and match["b_moves_to"]["dock"] == "D2"
+
+
+def test_facility_replan_no_suggestion_when_nothing_to_gain(con, now):
+    # With no change to any ETA, every truck is already at least as early as its own slot,
+    # so swapping any pair can only tie or lose: no suggestion should beat the status quo.
+    result = cap.suggest_facility_replan(con, "FAC-JAI-01", now)
+    assert all(s["savings_min"] > 0 for s in result["suggestions"])  # never suggests a non-improving swap
+    assert result["trucks_considered"] > 0

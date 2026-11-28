@@ -135,6 +135,16 @@ def ops_board(facility_id: str = "FAC-JAI-01"):
         con.close()
 
 
+@app.get("/api/ops/replan")
+def ops_replan(facility_id: str = "FAC-JAI-01"):
+    """Optional scheduling tool: facility-wide swap suggestions. Read-only; books nothing."""
+    con = _con()
+    try:
+        return cap.suggest_facility_replan(con, facility_id, clock.now(con))
+    finally:
+        con.close()
+
+
 @app.get("/api/ops/state")
 def ops_state():
     con = _con()

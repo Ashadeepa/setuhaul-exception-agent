@@ -200,7 +200,7 @@ def main(argv=None) -> int:
         print("No matching cases.", file=sys.stderr)
         return 2
     try:
-        model = llm.BedrockModel()
+        model = llm.get_model()
     except llm.ModelUnavailable as e:
         print(e, file=sys.stderr)
         return 2

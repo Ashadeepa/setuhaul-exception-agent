@@ -126,7 +126,7 @@ def test_upstash_memory_speaks_redis_rest(monkeypatch):
 
     store = {}
 
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, context=None):
         cmd = json.loads(req.data)
         calls.append((req.full_url, req.headers.get("Authorization"), cmd[0]))
         if cmd[0] == "SET":

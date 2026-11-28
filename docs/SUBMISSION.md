@@ -4,9 +4,9 @@
 
 **Repo link:** https://github.com/Ashadeepa/setuhaul-exception-agent
 
-**Live demo link (if deployed):** https://se-19792574b11348ba9b457499b4c5f1d4.ecs.us-east-1.on.aws/ (AWS ECS Express Mode, us-east-1; password-protected, password shared separately). Deployed with `make deploy`; guide in [`deploy/DEPLOY.md`](https://github.com/Ashadeepa/setuhaul-exception-agent/blob/main/deploy/DEPLOY.md).
+**Live demo link (if deployed):** https://se-19792574b11348ba9b457499b4c5f1d4.ecs.us-east-1.on.aws/ (any username; password is the `DEMO_PASSWORD` value in `.env`). Deployed via `make deploy` (`deploy/deploy.sh`): AWS ECS Express Mode, image on Docker Hub (some AWS accounts' org policies block creating ECR repositories, so Docker Hub is the portable default), password-protected.
 
-**Stack used:** Python 3.13, FastAPI, SQLite (system of record), Amazon Bedrock (Claude, Converse API with tool use), Upstash Redis for conversation memory (optional; SQLite by default), plain HTML/JavaScript chat and ops panel, pytest. Hosting: Docker on AWS ECS Express Mode. Library versions are pinned in the README and `requirements.txt`.
+**Stack used:** Python 3.13, FastAPI, SQLite (system of record), Claude via OpenRouter (Converse-style tool use; the code also supports AWS Bedrock directly, `setuhaul/llm.py` picks whichever is configured), Upstash Redis for conversation memory (optional; SQLite by default), plain HTML/JavaScript chat and ops panel, pytest. Library versions are pinned in the README and `requirements.txt`.
 
 ## 1. Problem Definition Sheet and data audit
 
@@ -22,11 +22,11 @@
 
 ## 3. Prototype
 
-**How to run it (one command):** `make run` (creates a virtual environment, installs pinned versions, starts http://localhost:8000). Set `BEDROCK_MODEL_ID` and `AWS_REGION` in `.env` first (copy `.env.example`). `make test` runs all 103 tests with no AWS needed.
+**How to run it (one command):** `make run` (creates a virtual environment, installs pinned versions, starts http://localhost:8000). Set `BEDROCK_MODEL_ID` + `AWS_REGION`, or `OPENROUTER_API_KEY`, in `.env` first (copy `.env.example`). `make test` runs all 104 tests with no AWS or network needed.
 
 ## 4. Scenario run
 
-**Link:** script https://github.com/Ashadeepa/setuhaul-exception-agent/blob/main/scripts/scenario_run.py · output https://github.com/Ashadeepa/setuhaul-exception-agent/blob/main/docs/scenario_run.md
+**Link:** script https://github.com/Ashadeepa/setuhaul-exception-agent/blob/main/scripts/scenario_run.py · output https://github.com/Ashadeepa/setuhaul-exception-agent/blob/main/docs/scenario_run.md · full live transcript of every use case (stands in for a recorded video): https://github.com/Ashadeepa/setuhaul-exception-agent/blob/main/docs/full_demo_transcript.md (`python -m evals.run`, 17/17 cases, real model)
 
 Four drivers interleaved on one shared Jaipur schedule cover all six required points: a vague delay clarified, later options compared, three requests on the same schedule, two trucks competing for D4 12:00, a picked option that disappears and is re-offered, and an escalation. Measures: 0 conflicting allocations, 2 stale picks caught at hold time, 3 of 4 resolved without takeover, 1 of 1 escalations with a complete acknowledged record, 0 priority-policy violations.
 
@@ -42,13 +42,12 @@ Four drivers interleaved on one shared Jaipur schedule cover all six required po
 
 **Link:** https://github.com/Ashadeepa/setuhaul-exception-agent/blob/main/docs/client_readout.md
 
-**Optional scheduling tool:** Not attempted.
+**Optional scheduling tool:** Attempted, minimal scope. `cap.suggest_facility_replan` (`setuhaul/capacity.py`) looks across every truck with a live booking at a facility and suggests swapping two trucks' docks/times where that lowers both trucks' total wait and both sides stay feasible. Read-only: it never books, holds or cancels anything — a person decides. Ops panel: **Facility replan → Suggest replan** (`GET /api/ops/replan`). Tests: `tests/test_capacity.py::test_facility_replan_suggests_profitable_swap` and `test_facility_replan_no_suggestion_when_nothing_to_gain`.
 
 ## What does not work yet
 
-- **Automated runs use a scripted model.** The live demo uses Claude on Bedrock, but all tests and the committed scenario run use a scripted stand-in so they run without AWS. The Bedrock request format is checked against AWS's own schema; `make scenario-live` and `make evals` run the same checks against Bedrock.
+- **Live run uses OpenRouter, not Bedrock.** Bedrock access was blocked by an AWS org policy during this submission; the real model calls went through OpenRouter instead. The Bedrock request format is still checked against AWS's own schema (`tests/test_bedrock_shape.py`), and `setuhaul/llm.py`'s `BedrockModel` works unchanged if Bedrock access is available.
 - **Escalations are not delivered.** They are recorded and shown in the ops panel for acknowledgement; no email or WhatsApp is sent.
-- **One driver at a time.** There is no facility-wide re-planning (the optional scheduling tool).
-- **Upstash memory** is written against Upstash's REST API and unit-tested with a fake server, but not run against a real Upstash database.
+- **Facility replan is pairwise only.** It does not re-optimise more than two trucks at once, and multi-slot (long-unload) bookings are excluded from swap candidates.
 - **SQLite means one running copy.** That is fine at SetuHaul's scale, but a multi-facility rollout would move the claims table to Postgres.
 - **Arrival times are the driver's word**, since there is no GPS. Driver wait is planned wait (arrival plus 15 minutes to slot start), not measured gate-in to dock-in.

@@ -134,6 +134,15 @@
     </div>
 
     <section class="card">
+      <h2>Facility replan (optional scheduling tool)</h2>
+      <div>Looks across every current booking at this facility and suggests dock/time swaps between
+        two trucks that would cut total wait, with both sides still feasible. Suggests only &mdash;
+        nothing here books, holds or cancels anything; a person decides.</div>
+      <div style="margin-top:8px"><button class="primary" onclick="replan()">Suggest replan</button></div>
+      <div id="replanOut"></div>
+    </section>
+
+    <section class="card">
       <h2>Decision log</h2>
       <div class="log" id="log"></div>
     </section>
@@ -248,6 +257,18 @@ async function race() {
   const verdict = r.double_booked ? `<span class="err">DOUBLE BOOKED</span>` : `<span class="ok">No double booking</span>`;
   $("raceOut").innerHTML = `<b>${esc(label)}</b> · ${verdict}: ${r.contenders.length} trucks competed, ${r.winners.length} won (${r.winners.join(", ") || "none"}). Claims on slot: ${r.claims_on_slot}; active bookings: ${r.active_appointments_on_slot}.<br><span class="hint">Refused: ${Object.entries(r.losers).map(([s,c]) => `${s} ${c}`).join(" · ")}</span>`;
   refresh();
+}
+async function replan() {
+  const r = await api("/api/ops/replan");
+  if (!r.suggestions.length) {
+    $("replanOut").innerHTML = `<div class="hint">${r.trucks_considered} trucks booked at this facility; no swap would reduce total wait right now.</div>`;
+    return;
+  }
+  $("replanOut").innerHTML = r.suggestions.map(s => `<div class="trace">` +
+    `<b>${esc(s.shipment_a)} &harr; ${esc(s.shipment_b)}</b>: swap docks/times &mdash; ` +
+    `${esc(s.shipment_a)} to ${esc(s.a_moves_to.dock)} ${esc(s.a_moves_to.start_hhmm)}, ` +
+    `${esc(s.shipment_b)} to ${esc(s.b_moves_to.dock)} ${esc(s.b_moves_to.start_hhmm)}. ` +
+    `Saves ${s.savings_min} min total wait (${s.current_wait_total_min} &rarr; ${s.new_wait_total_min}).</div>`).join("");
 }
 $("driver").addEventListener("change", driverChanged);
 loadDrivers().then(refresh);

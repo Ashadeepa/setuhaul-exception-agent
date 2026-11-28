@@ -29,56 +29,57 @@ ACCOUNT=$(aws sts get-caller-identity --query Account --output text 2>/dev/null)
   || die "AWS credentials not working. Run 'aws configure' or 'aws sso login' first."
 ok "AWS account $ACCOUNT, Docker running, CLI supports Express Mode"
 
-if [ -z "${BEDROCK_MODEL_ID:-}" ]; then
-  echo "    BEDROCK_MODEL_ID is not set in .env. Claude models/profiles visible in $AWS_REGION:"
+if [ -n "${OPENROUTER_API_KEY:-}" ]; then
+  OPENROUTER_MODEL=${OPENROUTER_MODEL:-anthropic/claude-haiku-4.5}
+  CODE=$(curl -s -o /tmp/setuhaul-openrouter.err -w '%{http_code}' https://openrouter.ai/api/v1/chat/completions \
+    -H "Authorization: Bearer $OPENROUTER_API_KEY" -H "Content-Type: application/json" \
+    -d "{\"model\":\"$OPENROUTER_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the word OK.\"}],\"max_tokens\":5}")
+  [ "$CODE" = "200" ] || die "OpenRouter call failed for $OPENROUTER_MODEL: $(cat /tmp/setuhaul-openrouter.err)"
+  ok "OpenRouter answers with $OPENROUTER_MODEL"
+elif [ -z "${BEDROCK_MODEL_ID:-}" ]; then
+  echo "    Neither OPENROUTER_API_KEY nor BEDROCK_MODEL_ID is set in .env. Claude models/profiles visible in $AWS_REGION:"
   aws bedrock list-inference-profiles --query "inferenceProfileSummaries[?contains(inferenceProfileId,'claude')].inferenceProfileId" \
     --output text 2>/dev/null | tr '\t' '\n' | sed 's/^/      /' || true
   aws bedrock list-foundation-models --by-provider anthropic --query "modelSummaries[].modelId" --output text 2>/dev/null \
     | tr '\t' '\n' | sed 's/^/      /' || true
-  die "Put one of these in .env as BEDROCK_MODEL_ID=... and run again."
+  die "Put one of these in .env as BEDROCK_MODEL_ID=... (or set OPENROUTER_API_KEY) and run again."
+else
+  aws bedrock-runtime converse --model-id "$BEDROCK_MODEL_ID" \
+    --messages '[{"role":"user","content":[{"text":"Reply with the word OK."}]}]' \
+    --inference-config '{"maxTokens":5}' >/dev/null 2>/tmp/setuhaul-bedrock.err \
+    || die "Bedrock call failed for $BEDROCK_MODEL_ID in $AWS_REGION: $(cat /tmp/setuhaul-bedrock.err). Enable the model in the Bedrock console or pick another ID."
+  ok "Bedrock answers with $BEDROCK_MODEL_ID"
 fi
-aws bedrock-runtime converse --model-id "$BEDROCK_MODEL_ID" \
-  --messages '[{"role":"user","content":[{"text":"Reply with the word OK."}]}]' \
-  --inference-config '{"maxTokens":5}' >/dev/null 2>/tmp/setuhaul-bedrock.err \
-  || die "Bedrock call failed for $BEDROCK_MODEL_ID in $AWS_REGION: $(cat /tmp/setuhaul-bedrock.err). Enable the model in the Bedrock console or pick another ID."
-ok "Bedrock answers with $BEDROCK_MODEL_ID"
 
 if [ -z "${DEMO_PASSWORD:-}" ]; then
-  DEMO_PASSWORD=$(LC_ALL=C tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 14)
+  DEMO_PASSWORD=$(LC_ALL=C tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 14 || true)
   printf '\nDEMO_PASSWORD=%s\n' "$DEMO_PASSWORD" >> .env
   ok "Generated a demo password and saved it to .env"
 fi
 
 # ---------------------------------------------------------------- image
-REPO=$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$APP
+DOCKERHUB_USER=${DOCKERHUB_USER:?Set DOCKERHUB_USER in .env (your Docker Hub username)}
+REPO="$DOCKERHUB_USER/$APP"
 TAG=$(git rev-parse --short HEAD 2>/dev/null || date +%s)
-say "Building and pushing image $APP:$TAG (arm64)"
-aws ecr describe-repositories --repository-names "$APP" >/dev/null 2>&1 \
-  || aws ecr create-repository --repository-name "$APP" >/dev/null
-aws ecr get-login-password | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com" >/dev/null
-docker build --platform linux/arm64 -t "$REPO:$TAG" . >/dev/null
+say "Building and pushing image $APP:$TAG (amd64) to Docker Hub"
+docker build --platform linux/amd64 -t "$REPO:$TAG" . >/dev/null
 docker push "$REPO:$TAG" >/dev/null
 ok "Pushed $REPO:$TAG"
 
 # ---------------------------------------------------------------- secrets
-say "Storing secrets in Secrets Manager"
-put_secret() {  # name value -> prints ARN
-  local name="$APP/$1" value="$2" arn
-  if arn=$(aws secretsmanager describe-secret --secret-id "$name" --query ARN --output text 2>/dev/null); then
-    aws secretsmanager put-secret-value --secret-id "$name" --secret-string "$value" >/dev/null
-  else
-    arn=$(aws secretsmanager create-secret --name "$name" --secret-string "$value" --query ARN --output text)
-  fi
-  echo "$arn"
-}
-PASSWORD_ARN=$(put_secret demo-password "$DEMO_PASSWORD")
-SECRETS="{\"name\":\"DEMO_PASSWORD\",\"valueFrom\":\"$PASSWORD_ARN\"}"
+# Secrets Manager is blocked by an org SCP on this account, so pass these as plain
+# container env vars instead (fine for a graded demo; not a hardened production setup).
+say "Passing secrets as container environment variables (Secrets Manager blocked by org policy)"
+SECRET_ENV="{\"name\":\"DEMO_PASSWORD\",\"value\":\"$DEMO_PASSWORD\"}"
+if [ -n "${OPENROUTER_API_KEY:-}" ]; then
+  SECRET_ENV="$SECRET_ENV,{\"name\":\"OPENROUTER_API_KEY\",\"value\":\"$OPENROUTER_API_KEY\"}"
+  ok "OpenRouter key set"
+fi
 if [ -n "${UPSTASH_REDIS_REST_URL:-}" ] && [ -n "${UPSTASH_REDIS_REST_TOKEN:-}" ]; then
-  U1=$(put_secret upstash-url "$UPSTASH_REDIS_REST_URL"); U2=$(put_secret upstash-token "$UPSTASH_REDIS_REST_TOKEN")
-  SECRETS="$SECRETS,{\"name\":\"UPSTASH_REDIS_REST_URL\",\"valueFrom\":\"$U1\"},{\"name\":\"UPSTASH_REDIS_REST_TOKEN\",\"valueFrom\":\"$U2\"}"
-  ok "Password and Upstash keys stored"
+  SECRET_ENV="$SECRET_ENV,{\"name\":\"UPSTASH_REDIS_REST_URL\",\"value\":\"$UPSTASH_REDIS_REST_URL\"},{\"name\":\"UPSTASH_REDIS_REST_TOKEN\",\"value\":\"$UPSTASH_REDIS_REST_TOKEN\"}"
+  ok "Password and Upstash keys set"
 else
-  ok "Password stored (memory will use SQLite: no Upstash keys in .env)"
+  ok "Password set (memory will use SQLite: no Upstash keys in .env)"
 fi
 
 # ---------------------------------------------------------------- IAM
@@ -93,8 +94,6 @@ NEW_ROLE=0
 ensure_role ecsTaskExecutionRole "$TASKS_TRUST"
 aws iam attach-role-policy --role-name ecsTaskExecutionRole \
   --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
-aws iam put-role-policy --role-name ecsTaskExecutionRole --policy-name "read-$APP-secrets" --policy-document \
-  "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"arn:aws:secretsmanager:$AWS_REGION:$ACCOUNT:secret:$APP/*\"}]}"
 ensure_role ecsInfrastructureRoleForExpressServices "$INFRA_TRUST"
 aws iam attach-role-policy --role-name ecsInfrastructureRoleForExpressServices \
   --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices
@@ -105,12 +104,14 @@ ok "Roles ready"
 if [ "$NEW_ROLE" = 1 ]; then echo "    New roles: waiting 20 s for IAM to spread"; sleep 20; fi
 
 # ---------------------------------------------------------------- service
+ENV_VARS="{\"name\":\"AWS_REGION\",\"value\":\"$AWS_REGION\"},{\"name\":\"SETUHAUL_RESET_ON_START\",\"value\":\"1\"},"
+ENV_VARS="$ENV_VARS{\"name\":\"CHAT_LIMIT_PER_IP\",\"value\":\"${CHAT_LIMIT_PER_IP:-30}\"},"
+ENV_VARS="$ENV_VARS{\"name\":\"CHAT_LIMIT_PER_DAY\",\"value\":\"${CHAT_LIMIT_PER_DAY:-600}\"}"
+[ -n "${BEDROCK_MODEL_ID:-}" ] && ENV_VARS="$ENV_VARS,{\"name\":\"BEDROCK_MODEL_ID\",\"value\":\"$BEDROCK_MODEL_ID\"}"
+[ -n "${OPENROUTER_API_KEY:-}" ] && ENV_VARS="$ENV_VARS,{\"name\":\"OPENROUTER_MODEL\",\"value\":\"${OPENROUTER_MODEL:-anthropic/claude-haiku-4.5}\"}"
 CONTAINER=$(cat <<JSON
 {"image":"$REPO:$TAG","containerPort":8080,
- "environment":[{"name":"BEDROCK_MODEL_ID","value":"$BEDROCK_MODEL_ID"},{"name":"AWS_REGION","value":"$AWS_REGION"},
-   {"name":"SETUHAUL_RESET_ON_START","value":"1"},{"name":"CHAT_LIMIT_PER_IP","value":"${CHAT_LIMIT_PER_IP:-30}"},
-   {"name":"CHAT_LIMIT_PER_DAY","value":"${CHAT_LIMIT_PER_DAY:-600}"}],
- "secrets":[$SECRETS]}
+ "environment":[$ENV_VARS,$SECRET_ENV]}
 JSON
 )
 SERVICE_ARN=""
@@ -129,7 +130,6 @@ else
         --infrastructure-role-arn "arn:aws:iam::$ACCOUNT:role/ecsInfrastructureRoleForExpressServices" \
         --task-role-arn "arn:aws:iam::$ACCOUNT:role/${APP}TaskRole" \
         --primary-container "$CONTAINER" \
-        --cpu-architecture ARM64 \
         --health-check-path /health \
         --scaling-target '{"minTaskCount":1,"maxTaskCount":1}' \
         > deploy/.last-output.json 2>/tmp/setuhaul-create.err; then

@@ -1,6 +1,6 @@
 # Scenario run: scripted agent (no model), real tools and database
 
-Generated 28 Nov 2026 09:41 IST by `python -m scripts.scenario_run`. One shared database; drivers interleaved.
+Generated 28 Nov 2026 11:45 IST by `python -m scripts.scenario_run`. One shared database; drivers interleaved.
 
 ## Measures (brief, page 9)
 
@@ -17,7 +17,7 @@ Generated 28 Nov 2026 09:41 IST by `python -m scripts.scenario_run`. One shared 
 | Priority-policy violations (other trucks' bookings moved) | 0 |
 | Clarification questions per conversation | 2.5 |
 | Guardrail interventions | 0 |
-| Elapsed (whole run) | 0.1 s |
+| Elapsed (whole run) | 0.0 s |
 
 ## Transcript
 
@@ -68,7 +68,7 @@ Generated 28 Nov 2026 09:41 IST by `python -m scripts.scenario_run`. One shared 
 > Which one would you like?
 
 **10:15 DRV012** (4: picks D4 12:00): First one please.
-- `hold_slot` → H-789A804B
+- `hold_slot` → H-E9B586F4
 
 > I've held dock D4, 12:00 to 13:00, for 5 minutes. Shall I book it?
 
@@ -82,7 +82,7 @@ Generated 28 Nov 2026 09:41 IST by `python -m scripts.scenario_run`. One shared 
 > Which one would you like?
 
 **10:15 DRV006** (5: picks from the fresh options): Fine, the first of those.
-- `hold_slot` → H-621E0AA5
+- `hold_slot` → H-D1BA5799
 
 > I've held dock D1, 13:00 to 14:00, for 5 minutes. Shall I book it?
 
@@ -106,7 +106,7 @@ Generated 28 Nov 2026 09:41 IST by `python -m scripts.scenario_run`. One shared 
 > Which one would you like?
 
 **10:15 DRV013** (picks from fresh options): The first one of those.
-- `hold_slot` → H-A800A53C
+- `hold_slot` → H-8709496F
 
 > I've held dock D2, 13:00 to 14:00, for 5 minutes. Shall I book it?
 

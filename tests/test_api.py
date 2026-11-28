@@ -5,6 +5,7 @@ from setuhaul.api import app
 
 def test_api_board_race_and_missing_model(con, monkeypatch):
     monkeypatch.delenv("BEDROCK_MODEL_ID", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     with TestClient(app) as c:
         assert c.get("/api/ops/state").json()["now_hhmm"] == "10:15"
         r = c.post("/api/ops/race", json={"slot_id": "SLOT-JAI-006"}).json()

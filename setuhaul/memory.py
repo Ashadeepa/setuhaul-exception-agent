@@ -62,10 +62,13 @@ class UpstashMemory:
         self.url, self.token, self.prefix = url.rstrip("/"), token, prefix
 
     def _cmd(self, *args):
+        import ssl
+        import certifi
         req = urllib.request.Request(self.url, data=json.dumps(list(args)).encode(),
                                      headers={"Authorization": f"Bearer {self.token}",
                                               "Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
             body = json.loads(resp.read())
         if "error" in body:
             raise RuntimeError(f"Upstash error: {body['error']}")
