@@ -10,11 +10,11 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import agent, capacity as cap, clock, db, escalation, llm, memory as mem
+from . import access, agent, capacity as cap, clock, db, escalation, llm, memory as mem
 from .config import load_env
 
 load_env()
@@ -30,6 +30,17 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="SetuHaul exception agent", lifespan=lifespan)
+app.add_middleware(access.PasswordGate)
+
+
+@app.get("/health")
+def health():
+    """Load balancer health check: the database opens and the clock reads."""
+    con = _con()
+    try:
+        return {"ok": True, "now": clock.now(con)}
+    finally:
+        con.close()
 
 
 def _con():
@@ -103,7 +114,10 @@ def get_thread(thread_id: str):
 
 
 @app.post("/api/threads/{thread_id}/messages")
-def post_message(thread_id: str, body: DriverMessage):
+def post_message(thread_id: str, body: DriverMessage, request: Request):
+    refused = access.limiter.check(access.client_ip(request))
+    if refused:
+        return access.limited(refused)
     try:
         return agent.handle_message(thread_id, body.text, external_id=body.external_id)
     except llm.ModelUnavailable as e:

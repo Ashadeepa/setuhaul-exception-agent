@@ -64,6 +64,19 @@ escalations (with an Acknowledge button for operations) and the decision log. Th
 Without `BEDROCK_MODEL_ID` the page still loads. The board, race and escalations work; chat replies
 return a clear 503.
 
+### Host it on AWS
+
+`deploy/DEPLOY.md` walks through deploying to Amazon ECS Express Mode: one container behind HTTPS, Bedrock
+through an IAM task role (no keys), a shared demo password, and caps on chat messages so a leaked link
+cannot run up the bill. The guide builds the image for ARM64, which matches Apple Silicon, so the build is native.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DEMO_PASSWORD` | not set (open) | Password for every page and API call except `/health` |
+| `CHAT_LIMIT_PER_IP` | 30 | Chat messages per visitor per 10 minutes |
+| `CHAT_LIMIT_PER_DAY` | 600 | Chat messages per day across all visitors |
+| `SETUHAUL_RESET_ON_START` | 1 in the image | Start from the 4 August snapshot on every restart |
+
 ### Configure Bedrock
 
 1. In the AWS console, open Amazon Bedrock in the region you will use and make sure a Claude model is
@@ -93,7 +106,7 @@ live only in the database.
 pytest -q
 ```
 
-98 tests, no AWS needed (a scripted model stands in for Bedrock):
+101 tests, no AWS needed (a scripted model stands in for Bedrock):
 
 - `tests/test_integrity.py` (**deliverable 5**). Seven trucks hold and confirm the same slot at the
   same instant, each on its own connection, released by a barrier. Run 20 times: every round has
@@ -203,10 +216,13 @@ setuhaul/
   db.py          working database setup and seed repairs
   clock.py       simulated clock
   api.py         FastAPI app
+  access.py      demo password and chat message caps
   static/        one-page chat and ops panel
 evals/           eval cases, graders, runner, optional judge
 data/seed.db     the snapshot from the data package
 docs/            data audit queries, constraint probe, database guide
+deploy/          AWS ECS Express Mode guide and IAM policy
+Dockerfile       one container, port 8080
 tests/
 ```
 
