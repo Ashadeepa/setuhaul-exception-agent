@@ -3,6 +3,11 @@
 This gives you a private, password-protected HTTPS link like `https://<name>.ecs.<region>.on.aws/` that you
 can share with reviewers. Bedrock is called through an IAM role, so no AWS keys go into the app.
 
+**Quickest path:** `make deploy` runs every step below for you: it checks Docker, your AWS login and
+Bedrock access, builds and pushes the image, creates the secrets, roles and service, waits until the app
+is healthy and prints the URL and password. Re-running it updates the service. `make teardown` removes it.
+The manual steps below are the same thing, spelled out.
+
 Run everything from the repository root on your Mac. Total time: about 20 minutes, most of it waiting.
 
 > **Run one copy only.** The prototype keeps bookings in SQLite inside the container. Two copies would

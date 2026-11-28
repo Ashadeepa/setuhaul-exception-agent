@@ -7,3 +7,7 @@ __pycache__/
 *.db-wal
 *.db-shm
 .DS_Store
+
+deploy/.state*
+deploy/.last-output.json
+deploy/.describe.json
