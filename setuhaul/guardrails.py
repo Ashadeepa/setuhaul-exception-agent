@@ -122,9 +122,9 @@ def gate_tool(name: str, args: dict, facts: dict, *, turn: int, driver_text: str
 
 def record_tool_result(name: str, args: dict, result: dict, ok: bool, facts: dict, *, turn: int) -> None:
     """Remember what code returned, so later gates and the output check can rely on it."""
+    if result.get("fresh_options"):   # a refused hold comes back with alternatives: they count as offered
+        _offer(facts, args.get("shipment_id"), result["fresh_options"])
     if not ok:
-        if result.get("fresh_options"):
-            _offer(facts, args.get("shipment_id"), result["fresh_options"])
         return
     if name == "find_slot_options" and result.get("options"):
         _offer(facts, args.get("shipment_id"), result["options"] + result.get("manual_approval_only", []))

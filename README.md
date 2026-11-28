@@ -5,6 +5,31 @@ slot they can actually make, and it stays correct when ten drivers want the same
 
 FDE Academy challenge, deliverable 3 (working prototype) and deliverable 5 (integrity proof).
 
+## Submission documents
+
+| # | Deliverable | Where |
+| --- | --- | --- |
+| 1 | Problem Definition Sheet and data audit | [`docs/problem_definition.md`](docs/problem_definition.md), queries in [`docs/data_audit.sql`](docs/data_audit.sql), probe [`docs/constraint_probe.py`](docs/constraint_probe.py) |
+| 2 | Decision register | [`docs/decision_register.md`](docs/decision_register.md) |
+| 3 | Working prototype | This repository; run with `make run` |
+| 4 | Scenario run | Script [`scripts/scenario_run.py`](scripts/scenario_run.py), output [`docs/scenario_run.md`](docs/scenario_run.md) |
+| 5 | Integrity proof | [`tests/test_integrity.py`](tests/test_integrity.py), [`scripts/integrity_proof.py`](scripts/integrity_proof.py), result [`docs/integrity_result.md`](docs/integrity_result.md) |
+| 6 | Client readout | [`docs/client_readout.md`](docs/client_readout.md) |
+| + | Scheduling tool | Not attempted |
+
+Summary sheet: [`docs/SUBMISSION.md`](docs/SUBMISSION.md).
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `make run` | Creates `.venv`, installs pinned versions, starts the app on http://localhost:8000 |
+| `make test` | All tests (no AWS needed) |
+| `make scenario` | Scenario run with a scripted agent, writes `docs/scenario_run.md` |
+| `make scenario-live` | The same scenario on Bedrock, writes `docs/scenario_run_live.md` |
+| `make integrity` | Integrity proof, writes `docs/integrity_result.md` |
+| `make evals` | Eval suite on Bedrock, 3 repeats |
+
 ## The one design rule
 
 **The language model talks; code decides.** The model reads messy messages ("late by one hour",
@@ -106,7 +131,7 @@ live only in the database.
 pytest -q
 ```
 
-101 tests, no AWS needed (a scripted model stands in for Bedrock):
+103 tests, no AWS needed (a scripted model stands in for Bedrock):
 
 - `tests/test_integrity.py` (**deliverable 5**). Seven trucks hold and confirm the same slot at the
   same instant, each on its own connection, released by a barrier. Run 20 times: every round has
@@ -220,7 +245,8 @@ setuhaul/
   static/        one-page chat and ops panel
 evals/           eval cases, graders, runner, optional judge
 data/seed.db     the snapshot from the data package
-docs/            decision register, data audit queries, constraint probe, database guide
+docs/            submission documents, data audit queries, constraint probe, database guide
+scripts/         scenario run and integrity proof
 deploy/          AWS ECS Express Mode guide and IAM policy
 Dockerfile       one container, port 8080
 tests/
