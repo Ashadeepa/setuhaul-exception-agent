@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import uuid
 
 from . import capacity as cap, clock, db, escalation, guardrails as gr, llm, memory as mem, tools
@@ -60,7 +61,9 @@ def start_thread(con, driver_id: str) -> str:
     if d is None:
         raise ValueError(f"Unknown driver {driver_id}")
     n = con.execute("SELECT COUNT(*) FROM chat_threads WHERE thread_id LIKE 'THR-C%'").fetchone()[0]
-    tid = f"THR-C{n + 1:04d}"
+    # Random suffix: Reset data restarts the counter, but external memory (Upstash) keeps old
+    # threads, so a bare counter would hand a new conversation someone else's history.
+    tid = f"THR-C{n + 1:04d}-{secrets.token_hex(3)}"
     con.execute("""INSERT INTO chat_threads(thread_id, driver_id, shipment_id, opened_at, thread_status, thread_intent)
                    VALUES (?,?,NULL,?, 'OPEN', 'UNKNOWN')""", (tid, driver_id, clock.now(con)))
     return tid
