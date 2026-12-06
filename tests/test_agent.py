@@ -44,6 +44,17 @@ def test_duplicate_message_is_answered_once(con):  # audit G03
     assert agent.handle_message(other, "Reaching 11:20, any slot?", model=llm.ScriptedModel([]))["duplicate"]
 
 
+def test_same_short_answer_to_two_questions_is_not_a_duplicate(con):
+    """Live bug: "yes" (confirm ETA) -> "D2" -> "yes" (confirm booking) dropped the confirmation."""
+    tid = start(con, "DRV006")
+    ok = lambda reply: llm.ScriptedModel([("text", reply)])
+    assert not agent.handle_message(tid, "yes", model=ok("Which slot?"))["duplicate"]
+    assert not agent.handle_message(tid, "D2", model=ok("Held D2. Confirm?"))["duplicate"]
+    assert not agent.handle_message(tid, "yes", model=ok("Booked"))["duplicate"]
+    # answering "yes" again right after the agent asks a new question is also allowed
+    assert not agent.handle_message(tid, "yes", model=ok("Anything else?"))["duplicate"]
+
+
 def test_model_failure_does_not_poison_retry(con):
     class Broken:
         def converse(self, **_):

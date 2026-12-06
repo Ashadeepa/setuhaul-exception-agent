@@ -14,6 +14,7 @@ from . import capacity as cap, clock, db, escalation, guardrails as gr, llm, mem
 MAX_TOOL_ROUNDS = 8
 HISTORY_LIMIT = 40
 DEDUPE_WINDOW_MIN = 5
+SHORT_REPLY_WORDS = 3  # "yes", "ok book it": may legitimately repeat once the agent asks again
 
 SYSTEM = """You are SetuHaul's dispatch assistant. Truck drivers message you when they are early, late or \
 stuck. You help them get a dock appointment they can actually make at the destination warehouse.
@@ -96,12 +97,21 @@ def _check_duplicate(con, driver_id: str, thread_id: str, text: str, external_id
     if external_id and con.execute("SELECT 1 FROM chat_messages WHERE external_message_id=?",
                                    (external_id,)).fetchone():
         raise DuplicateMessage(_last_reply(con, thread_id))
+    # Only a repeat of the driver's latest message is a resend. "yes" -> "D2" -> "yes" answers two
+    # different questions, so matching any earlier message would swallow the booking confirmation.
     since = clock.add_min(now, -DEDUPE_WINDOW_MIN)
-    for r in con.execute("""SELECT m.message_text, m.thread_id FROM chat_messages m JOIN chat_threads t USING (thread_id)
-                            WHERE t.driver_id=? AND m.sender_type='DRIVER' AND m.message_ts>=? AND m.is_duplicate=0""",
-                         (driver_id, since)):
-        if _norm(r["message_text"]) == _norm(text):
-            raise DuplicateMessage(_last_reply(con, r["thread_id"]))
+    r = con.execute("""SELECT m.message_text, m.thread_id, m.message_ts FROM chat_messages m
+                       JOIN chat_threads t USING (thread_id)
+                       WHERE t.driver_id=? AND m.sender_type='DRIVER' AND m.message_ts>=? AND m.is_duplicate=0
+                       ORDER BY m.message_ts DESC, m.rowid DESC LIMIT 1""", (driver_id, since)).fetchone()
+    if r is None or _norm(r["message_text"]) != _norm(text):
+        return
+    # A short reply ("yes", "ok") after the agent has answered is a new answer, not a resend.
+    answered = con.execute("""SELECT 1 FROM chat_messages WHERE thread_id=? AND sender_type='AGENT'
+                              AND message_ts>=?""", (r["thread_id"], r["message_ts"])).fetchone()
+    if answered and len(_norm(text).split()) <= SHORT_REPLY_WORDS:
+        return
+    raise DuplicateMessage(_last_reply(con, r["thread_id"]))
 
 
 def _last_reply(con, thread_id: str) -> str | None:
