@@ -10,7 +10,7 @@
       "url": "https://github.com/Ashadeepa/setuhaul-exception-agent.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "fcf9440334d8e1cdeda7e8d99eb3d71c9e3032db"
+      "revision": "73b03c0ccfd17d09e99ca79c1f6ebe935cd3215b"
     }
   },
   "layout": {
@@ -45,20 +45,20 @@
       "sources": [
         {
           "path": "setuhaul/static/index.html",
-          "line": 171,
-          "end_line": 175,
+          "line": 174,
+          "end_line": 178,
           "label": "api() fetch helper"
         },
         {
           "path": "setuhaul/static/index.html",
-          "line": 209,
-          "end_line": 222,
+          "line": 212,
+          "end_line": 223,
           "label": "send chat message"
         },
         {
           "path": "setuhaul/static/index.html",
-          "line": 276,
-          "end_line": 281,
+          "line": 281,
+          "end_line": 286,
           "label": "replan buttons"
         }
       ],
@@ -87,8 +87,8 @@
         },
         {
           "path": "setuhaul/api.py",
-          "line": 32,
-          "end_line": 33,
+          "line": 56,
+          "end_line": 57,
           "label": "middleware installed"
         }
       ],
@@ -105,20 +105,20 @@
       "sources": [
         {
           "path": "setuhaul/api.py",
-          "line": 117,
-          "end_line": 126,
+          "line": 141,
+          "end_line": 150,
           "label": "chat route"
         },
         {
           "path": "setuhaul/api.py",
-          "line": 139,
-          "end_line": 155,
+          "line": 163,
+          "end_line": 179,
           "label": "replan routes"
         },
         {
           "path": "setuhaul/api.py",
-          "line": 214,
-          "end_line": 235,
+          "line": 246,
+          "end_line": 267,
           "label": "race route"
         }
       ],
@@ -255,14 +255,14 @@
         },
         {
           "path": "setuhaul/capacity.py",
-          "line": 475,
-          "end_line": 553,
-          "label": "confirm_booking txn"
+          "line": 537,
+          "end_line": 544,
+          "label": "email row in booking txn"
         },
         {
           "path": "setuhaul/capacity.py",
-          "line": 713,
-          "end_line": 785,
+          "line": 721,
+          "end_line": 793,
           "label": "Hungarian replan"
         }
       ],
@@ -280,8 +280,8 @@
         {
           "path": "setuhaul/escalation.py",
           "line": 33,
-          "end_line": 94,
-          "label": "escalate"
+          "end_line": 98,
+          "label": "escalate + email row"
         }
       ],
       "pos": [
@@ -303,8 +303,14 @@
         },
         {
           "path": "setuhaul/db.py",
-          "line": 95,
-          "end_line": 101,
+          "line": 76,
+          "end_line": 92,
+          "label": "email_outbox table"
+        },
+        {
+          "path": "setuhaul/db.py",
+          "line": 113,
+          "end_line": 119,
           "label": "connect"
         }
       ],
@@ -336,6 +342,46 @@
         740,
         580
       ]
+    },
+    {
+      "id": "mailer",
+      "type": "backend",
+      "label": "Email sender",
+      "sublabel": "outbox, after commit",
+      "pos": [
+        80,
+        880
+      ],
+      "sources": [
+        {
+          "path": "setuhaul/mailer.py",
+          "line": 102,
+          "end_line": 146,
+          "label": "deliver_pending"
+        },
+        {
+          "path": "setuhaul/api.py",
+          "line": 45,
+          "end_line": 53,
+          "label": "background loop"
+        },
+        {
+          "path": "setuhaul/mailer.py",
+          "line": 45,
+          "end_line": 66,
+          "label": "ResendMailer"
+        }
+      ]
+    },
+    {
+      "id": "resend",
+      "type": "external",
+      "label": "Resend",
+      "sublabel": "emails ops contacts",
+      "pos": [
+        740,
+        880
+      ]
     }
   ],
   "boundaries": [
@@ -350,7 +396,8 @@
         "tools",
         "capacity",
         "escalation",
-        "sqlite"
+        "sqlite",
+        "mailer"
       ]
     }
   ],
@@ -432,20 +479,34 @@
       "id": "capacity-sqlite",
       "from": "capacity",
       "to": "sqlite",
-      "label": "write txn",
+      "label": "write txn + email",
       "variant": "emphasis"
     },
     {
       "id": "escalation-sqlite",
       "from": "escalation",
       "to": "sqlite",
-      "label": "insert"
+      "label": "insert + email"
     },
     {
       "id": "agent-upstash",
       "from": "agent",
       "to": "upstash",
       "label": "load · save thread",
+      "variant": "dashed"
+    },
+    {
+      "id": "mailer-sqlite",
+      "from": "mailer",
+      "to": "sqlite",
+      "label": "read · mark outbox",
+      "variant": "dashed"
+    },
+    {
+      "id": "mailer-resend",
+      "from": "mailer",
+      "to": "resend",
+      "label": "HTTPS send, 3 tries",
       "variant": "dashed"
     }
   ],
@@ -475,6 +536,15 @@
         "Bedrock is used when OPENROUTER_API_KEY is unset",
         "Memory falls back to SQLite without Upstash keys",
         "Replan is ops-only; the chat agent cannot call it"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Ops email",
+      "items": [
+        "Email rows commit with their booking or escalation",
+        "Sent after commit, so email never blocks a booking",
+        "Without RESEND_API_KEY each email shows NOT_SENT"
       ]
     }
   ]

@@ -60,15 +60,20 @@ flowchart LR
 
 ### Architecture diagram
 
-The deployed system as built: every box cites the source lines it is drawn from, checked against
-commit `fcf9440`.
+[![Made with Archify](https://img.shields.io/badge/diagram-Archify-0f9d74)](https://github.com/tt-a1i/archify)
 
-![SetuHaul architecture: driver and ops page, password gate, FastAPI, agent loop with guardrails, tools, capacity layer, escalation and SQLite inside one ECS Express container; Claude via OpenRouter and Upstash Redis outside](docs/architecture/setuhaul-architecture.png)
+The deployed system as built, drawn with [Archify](https://github.com/tt-a1i/archify) by tt-a1i.
+Every box cites the source lines it is drawn from, and Archify verified all 32 citations against
+commit `73b03c0` before rendering, along with its layout and real-browser readability checks.
+
+![SetuHaul architecture: driver and ops page, password gate, FastAPI, agent loop with guardrails, tools, capacity layer, escalation, SQLite and the email sender inside one ECS Express container; Claude via OpenRouter, Upstash Redis and Resend outside](docs/architecture/setuhaul-architecture.png)
 
 [`docs/architecture/setuhaul-architecture.html`](docs/architecture/setuhaul-architecture.html) is the
 interactive version (light/dark, animated flow, links to the cited code); download it and open it in a
-browser. It is generated with [Archify](https://github.com/tt-a1i/archify) from
-[`setuhaul-architecture.architecture.json`](docs/architecture/setuhaul-architecture.architecture.json).
+browser. Both are generated from
+[`setuhaul-architecture.architecture.json`](docs/architecture/setuhaul-architecture.architecture.json);
+to rebuild after a code change, update its citations and run
+`node <archify>/bin/archify.mjs finalize architecture docs/architecture/setuhaul-architecture.architecture.json docs/architecture/setuhaul-architecture.html --repo-root . --quality showcase`.
 
 ## Slot states (brief decision 6)
 
