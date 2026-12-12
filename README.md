@@ -62,9 +62,7 @@ flowchart LR
 
 [![Made with Archify](https://img.shields.io/badge/diagram-Archify-0f9d74)](https://github.com/tt-a1i/archify)
 
-The deployed system as built, drawn with [Archify](https://github.com/tt-a1i/archify) by tt-a1i.
-Every box cites the source lines it is drawn from, and Archify verified all 32 citations against
-commit `73b03c0` before rendering, along with its layout and real-browser readability checks.
+The deployed system, drawn with [Archify](https://github.com/tt-a1i/archify); every box cites the source lines it comes from.
 
 ![SetuHaul architecture: driver and ops page, password gate, FastAPI, agent loop with guardrails, tools, capacity layer, escalation, SQLite and the email sender inside one ECS Express container; Claude via OpenRouter, Upstash Redis and Resend outside](docs/architecture/setuhaul-architecture.png)
 
