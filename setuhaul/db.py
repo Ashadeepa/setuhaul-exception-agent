@@ -73,6 +73,24 @@ CREATE TABLE IF NOT EXISTS escalations (
     resolution_note TEXT
 );
 
+-- Emails to operations, written in the same transaction as the booking or escalation that
+-- causes them and sent afterwards by setuhaul/mailer.py (transactional outbox).
+CREATE TABLE IF NOT EXISTS email_outbox (
+    email_id            TEXT PRIMARY KEY,
+    kind                TEXT NOT NULL CHECK (kind IN ('escalation','rebooking')),
+    source_id           TEXT NOT NULL,
+    to_address          TEXT NOT NULL,
+    subject             TEXT NOT NULL,
+    body                TEXT NOT NULL,
+    status              TEXT NOT NULL CHECK (status IN ('QUEUED','SENDING','SENT','FAILED','NOT_SENT')),
+    attempts            INTEGER NOT NULL DEFAULT 0,
+    last_error          TEXT,
+    created_at          TEXT NOT NULL,
+    sent_at             TEXT,
+    sent_to             TEXT,
+    provider_message_id TEXT
+);
+
 CREATE TABLE IF NOT EXISTS agent_state (
     thread_id     TEXT PRIMARY KEY,
     messages_json TEXT NOT NULL,

@@ -12,7 +12,7 @@ import json
 import sqlite3
 import uuid
 
-from . import capacity as cap, clock
+from . import capacity as cap, clock, mailer
 
 REASONS = {
     "NO_FEASIBLE_SLOT": "No compatible slot can be offered automatically",
@@ -82,6 +82,10 @@ def escalate(con: sqlite3.Connection, *, driver_id: str, shipment_id: str | None
                 (esc_id, shipment_id, driver_id, thread_id, reason_code, summary, json.dumps(record, default=str),
                  contact["contact_id"] if contact else None,
                  f"{contact['contact_name']} ({contact['contact_role']})" if contact else None, status, now))
+    if contact:
+        mailer.enqueue(con, kind="escalation", source_id=esc_id, to=contact["email"], now=now,
+                       subject=f"[SetuHaul] {esc_id}: {record['reason']} ({shipment_id or driver_id})",
+                       body=_email_body(record, shipment_id, contact))
     if thread_id and contact:
         con.execute("UPDATE chat_threads SET thread_status='ESCALATED' WHERE thread_id=?", (thread_id,))
     cap.log(con, "agent", "escalate", shipment_id, status, {"escalation_id": esc_id, "to": tried})
@@ -92,6 +96,37 @@ def escalate(con: sqlite3.Connection, *, driver_id: str, shipment_id: str | None
                         "problem is solved; tell them operations will contact them."}
     return {"ok": False, "escalation_id": esc_id, "status": "FAILED_NO_REACHABLE_CONTACT",
             "note": "Nobody could be notified. Tell the driver honestly and ask them to call the facility gate."}
+
+
+def _email_body(record: dict, shipment_id: str | None, contact) -> str:
+    ctx = record["context"]
+    ship = ctx.get("shipment") or {}
+    lines = [
+        f"Hello {contact['contact_name']},",
+        "",
+        f"A driver needs a person. Case {record['escalation_id']}, raised {clock.hhmm(record['raised_at'])} "
+        "facility time.",
+        "",
+        f"Reason:        {record['reason']}",
+        f"Summary:       {record['summary']}",
+        f"Driver needs:  {record['driver_needs']}",
+        f"Driver:        {record['driver_id']}",
+    ]
+    if shipment_id:
+        lines += [
+            f"Shipment:      {shipment_id} ({ship.get('customer_name', '?')}, order {ship.get('order_reference', '?')})",
+            f"Priority:      {ship.get('priority_code', '?')}",
+            f"Load:          {ship.get('load_weight_kg', '?')} kg, needs a {ship.get('required_dock_type', '?')} dock",
+        ]
+        found = ctx.get("options_now") or {}
+        total = len(found.get("options") or []) + (found.get("more_options_available") or 0)
+        lines.append(f"Slots the system can offer now: {total}")
+    lines += [
+        "",
+        "Nothing has been changed for this driver yet. The case stays open until someone acknowledges it",
+        "in the SetuHaul ops panel (Escalations > Acknowledge).",
+    ]
+    return "\n".join(lines)
 
 
 def acknowledge(con: sqlite3.Connection, escalation_id: str, note: str, now: str) -> None:

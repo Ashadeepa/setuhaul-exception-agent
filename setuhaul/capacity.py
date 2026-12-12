@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass, field, asdict
 from typing import Any
 
-from . import clock
+from . import clock, mailer
 
 HOLD_MINUTES = 5
 GATE_TO_DOCK_MIN = 15        # truck still on the road: gate processing after arrival
@@ -534,6 +534,14 @@ def confirm_booking(con: sqlite3.Connection, hold_id: str, now: str, *, actor: s
                      f"Rebooked {shipment_id} to {opt.dock_code} {clock.hhmm(opt.start)}",
                      f"{shipment_id} moved from {old['appointment_id'] if old else 'no booking'} to {appt_id} "
                      f"({opt.dock_code} {clock.hhmm(opt.start)}-{clock.hhmm(opt.end)}).", now))
+        mailer.enqueue(
+            con, kind="rebooking", source_id=appt_id, to=coord["email"] if coord else None, now=now,
+            subject=f"[SetuHaul] Rebooked {shipment_id} to {opt.dock_code} {clock.hhmm(opt.start)}",
+            body=(f"Shipment {shipment_id} is now booked at {fac}, dock {opt.dock_code}, "
+                  f"{clock.hhmm(opt.start)}-{clock.hhmm(opt.end)} (appointment {appt_id}).\n"
+                  f"Previous booking: {old['appointment_id'] if old else 'none'}.\n"
+                  f"Booked by: {actor}, at {clock.hhmm(now)} facility time.\n\n"
+                  "No action is needed unless this conflicts with something on the floor."))
         log(con, actor, "confirm_booking", shipment_id, "CONFIRMED",
             {"appointment_id": appt_id, "replaced": old["appointment_id"] if old else None, "slots": slot_ids})
         con.execute("COMMIT")

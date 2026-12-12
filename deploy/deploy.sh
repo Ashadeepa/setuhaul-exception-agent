@@ -81,6 +81,12 @@ if [ -n "${UPSTASH_REDIS_REST_URL:-}" ] && [ -n "${UPSTASH_REDIS_REST_TOKEN:-}" 
 else
   ok "Password set (memory will use SQLite: no Upstash keys in .env)"
 fi
+if [ -n "${RESEND_API_KEY:-}" ]; then
+  SECRET_ENV="$SECRET_ENV,{\"name\":\"RESEND_API_KEY\",\"value\":\"$RESEND_API_KEY\"}"
+  ok "Resend key set (ops emails on)"
+else
+  ok "No RESEND_API_KEY: ops emails are recorded but not sent"
+fi
 
 # ---------------------------------------------------------------- IAM
 say "Creating IAM roles (skipped if they exist)"
@@ -109,6 +115,8 @@ ENV_VARS="$ENV_VARS{\"name\":\"CHAT_LIMIT_PER_IP\",\"value\":\"${CHAT_LIMIT_PER_
 ENV_VARS="$ENV_VARS{\"name\":\"CHAT_LIMIT_PER_DAY\",\"value\":\"${CHAT_LIMIT_PER_DAY:-600}\"}"
 [ -n "${BEDROCK_MODEL_ID:-}" ] && ENV_VARS="$ENV_VARS,{\"name\":\"BEDROCK_MODEL_ID\",\"value\":\"$BEDROCK_MODEL_ID\"}"
 [ -n "${OPENROUTER_API_KEY:-}" ] && ENV_VARS="$ENV_VARS,{\"name\":\"OPENROUTER_MODEL\",\"value\":\"${OPENROUTER_MODEL:-anthropic/claude-haiku-4.5}\"}"
+[ -n "${EMAIL_FROM:-}" ] && ENV_VARS="$ENV_VARS,{\"name\":\"EMAIL_FROM\",\"value\":\"$EMAIL_FROM\"}"
+[ -n "${EMAIL_REDIRECT_TO:-}" ] && ENV_VARS="$ENV_VARS,{\"name\":\"EMAIL_REDIRECT_TO\",\"value\":\"$EMAIL_REDIRECT_TO\"}"
 CONTAINER=$(cat <<JSON
 {"image":"$REPO:$TAG","containerPort":8080,
  "environment":[$ENV_VARS,$SECRET_ENV]}

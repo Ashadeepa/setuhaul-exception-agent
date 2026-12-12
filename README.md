@@ -154,6 +154,28 @@ live only in the database.
   Upstash's REST API with the standard library, and keys expire after 24 hours. The ops panel header
   shows which store is active.
 
+### Ops emails: Resend
+
+Every escalation emails the person it was routed to (the case, the driver's need and the shipment), and
+every confirmed rebooking emails the facility's warehouse coordinator.
+
+- **Transactional outbox.** The email row is written in the same database transaction as the booking or
+  escalation (`email_outbox` table), so a rolled-back booking never emails and a committed one cannot lose
+  its email.
+- **Sent after commit.** A background loop in the API (`setuhaul/mailer.py`) delivers queued emails every
+  few seconds through Resend's HTTPS API, retries a failure up to 3 times, then marks it `FAILED`. A slow
+  or broken email provider never blocks a booking.
+- **An email is not an acknowledgement.** An escalation stays open until a person clicks Acknowledge in
+  the ops panel, whether or not its email was sent.
+
+| Variable | Effect |
+| --- | --- |
+| `RESEND_API_KEY` | Turns sending on. Without it nothing is sent and each email shows `NOT_SENT`. |
+| `EMAIL_FROM` | Sender on a domain verified in Resend. Empty uses Resend's test sender, which only reaches your own Resend address. |
+| `EMAIL_REDIRECT_TO` | Sends every email to this address, with the real recipient in the subject. Use it for demos: the seed contacts use `*.example` addresses, which are never emailed. |
+
+The ops panel lists recent emails with their status and any reason they were not sent.
+
 ## Tests and the integrity proof
 
 ```bash
@@ -301,6 +323,7 @@ setuhaul/
   llm.py         Bedrock and OpenRouter clients; ScriptedModel for tests
   memory.py      SQLite and Upstash memory stores
   escalation.py  routing and hand-off records
+  mailer.py      ops emails: transactional outbox, Resend delivery after commit
   db.py          working database setup and seed repairs
   clock.py       simulated clock
   api.py         FastAPI app

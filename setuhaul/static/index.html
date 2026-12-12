@@ -64,6 +64,7 @@
   th { color: var(--muted); font-weight: 600; font-size: 11.5px; }
   .pill { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; }
   .pill.QUEUED { background: #fdf0c8; } .pill.FAILED { background: #f8dcdc; } .pill.ACKNOWLEDGED { background: #e8f3ea; }
+  .pill.SENT { background: #e8f3ea; } .pill.NOT_SENT, .pill.SENDING { background: #eceef1; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .race-out { font-size: 12.5px; margin-top: 8px; }
   .ok { color: #1a7f37; font-weight: 600; } .err { color: #b42318; font-weight: 600; }
@@ -119,6 +120,8 @@
       <section class="card">
         <h2>Escalations</h2>
         <div id="escs"></div>
+        <h2 style="margin-top:14px">Emails to operations <span class="hint" id="emailMode"></span></h2>
+        <div id="emails"></div>
       </section>
       <section class="card">
         <h2>Integrity check: many drivers, one slot</h2>
@@ -228,7 +231,9 @@ async function refresh() {
   if (!st.model) banner("BEDROCK_MODEL_ID is not set, so chat replies will fail. The board, race and escalations still work. See README.");
   drawBoard(b, st.now_hhmm);
   $("holds").innerHTML = st.holds.length ? `<table><tr><th>Shipment</th><th>Slots</th><th>Expires</th></tr>${st.holds.map(h => `<tr><td>${h.shipment_id}</td><td>${esc(h.slot_ids)}</td><td>${h.expires_hhmm}</td></tr>`).join("")}</table>` : `<div class="hint">No active holds.</div>`;
-  $("escs").innerHTML = st.escalations.length ? `<table><tr><th>Case</th><th>To</th><th>Status</th><th></th></tr>${st.escalations.map(e => `<tr><td><b>${e.shipment_id || e.driver_id}</b> · ${esc(e.reason_code)}<br><span class="hint">${esc(e.summary)}</span></td><td>${esc(e.assigned_to || "nobody reachable")}</td><td><span class="pill ${e.delivery_status}">${e.delivery_status}</span></td><td>${e.delivery_status === "QUEUED" ? `<button onclick="ack('${e.escalation_id}')">Acknowledge</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="hint">None yet.</div>`;
+  $("emailMode").textContent = `(${st.email})`;
+  $("emails").innerHTML = st.emails.length ? `<table><tr><th>Email</th><th>To</th><th>Status</th></tr>${st.emails.map(m => `<tr><td>${esc(m.subject)}</td><td>${esc(m.sent_to || m.to_address || "none")}</td><td><span class="pill ${m.status}">${m.status}</span>${m.last_error ? `<br><span class="hint">${esc(m.last_error)}</span>` : ""}</td></tr>`).join("")}</table>` : `<div class="hint">None yet. Bookings and escalations email the facility contact.</div>`;
+  $("escs").innerHTML = st.escalations.length ? `<table><tr><th>Case</th><th>To</th><th>Status</th><th></th></tr>${st.escalations.map(e => `<tr><td><b>${e.shipment_id || e.driver_id}</b> · ${esc(e.reason_code)}<br><span class="hint">${esc(e.summary)}</span></td><td>${esc(e.assigned_to || "nobody reachable")}${e.email_status ? `<br><span class="hint">email: ${esc(e.email_status)}</span>` : ""}</td><td><span class="pill ${e.delivery_status}">${e.delivery_status}</span></td><td>${e.delivery_status === "QUEUED" ? `<button onclick="ack('${e.escalation_id}')">Acknowledge</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="hint">None yet.</div>`;
   $("log").innerHTML = `<table><tr><th>Time</th><th>Actor</th><th>Action</th><th>Shipment</th><th>Outcome</th></tr>${st.decision_log.map(l => `<tr><td>${l.sim_time.slice(11,16)}</td><td>${esc(l.actor)}</td><td>${esc(l.action)}</td><td>${esc(l.shipment_id || "")}</td><td>${esc(l.outcome)}</td></tr>`).join("")}</table>`;
 }
 function drawBoard(b, nowHHMM) {

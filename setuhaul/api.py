@@ -4,6 +4,7 @@ Run:  uvicorn setuhaul.api:app --reload
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import threading
@@ -14,7 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import access, agent, capacity as cap, clock, db, escalation, llm, memory as mem
+from . import access, agent, capacity as cap, clock, db, escalation, llm, mailer, memory as mem
 from .config import load_env
 
 load_env()
@@ -26,7 +27,30 @@ STATIC = Path(__file__).parent / "static"
 async def lifespan(_app):
     if not db.db_path().exists() or os.environ.get("SETUHAUL_RESET_ON_START") == "1":
         db.reset()
-    yield
+    sender = asyncio.create_task(_email_loop())
+    try:
+        yield
+    finally:
+        sender.cancel()
+
+
+def deliver_email_once() -> dict:
+    con = db.connect()
+    try:
+        return mailer.deliver_pending(con, clock.now(con))
+    finally:
+        con.close()
+
+
+async def _email_loop():
+    """Send queued ops emails after their booking or escalation has committed."""
+    interval = float(os.environ.get("EMAIL_POLL_SECONDS", "5"))
+    while True:
+        try:
+            await asyncio.to_thread(deliver_email_once)
+        except Exception as e:  # never let email problems stop the app; the rows stay QUEUED
+            print(f"email delivery error: {e}")
+        await asyncio.sleep(interval)
 
 
 app = FastAPI(title="SetuHaul exception agent", lifespan=lifespan)
@@ -167,14 +191,22 @@ def ops_state():
                               ORDER BY created_at DESC""").fetchall()
         log = con.execute("""SELECT sim_time, actor, action, shipment_id, outcome, detail_json FROM decision_log
                              ORDER BY log_id DESC LIMIT 40""").fetchall()
+        emails = con.execute("""SELECT email_id, kind, source_id, to_address, subject, status, attempts, last_error,
+                                       created_at, sent_at, sent_to FROM email_outbox
+                                ORDER BY created_at DESC, rowid DESC LIMIT 20""").fetchall()
+        email_by_source = {r["source_id"]: r["status"] for r in con.execute(
+            "SELECT source_id, status FROM email_outbox WHERE kind='escalation'")}
         return {
             "now": now,
             "now_hhmm": clock.hhmm(now),
             "model": os.environ.get("BEDROCK_MODEL_ID") or None,
             "memory": mem.describe(mem.make_memory(db.connect)),
+            "email": mailer.describe(),
+            "emails": [dict(e) for e in emails],
             "holds": [{**dict(h), "expires_hhmm": clock.hhmm(h["expires_at"])} for h in holds],
             "escalations": [{**{k: e[k] for k in e.keys() if k != "record_json"},
-                             "record": json.loads(e["record_json"])} for e in escs],
+                             "record": json.loads(e["record_json"]),
+                             "email_status": email_by_source.get(e["escalation_id"])} for e in escs],
             "decision_log": [{**dict(r), "detail": json.loads(r["detail_json"] or "{}")} for r in log],
         }
     finally:
