@@ -1,0 +1,481 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "SetuHaul Exception Agent on AWS",
+    "output": "docs/architecture/setuhaul-architecture.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Ashadeepa/setuhaul-exception-agent.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "fcf9440334d8e1cdeda7e8d99eb3d71c9e3032db"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "driver",
+      "type": "external",
+      "label": "Driver",
+      "sublabel": "running late",
+      "pos": [
+        80,
+        40
+      ]
+    },
+    {
+      "id": "ops",
+      "type": "external",
+      "label": "Ops staff",
+      "sublabel": "facility desk",
+      "pos": [
+        400,
+        40
+      ]
+    },
+    {
+      "id": "page",
+      "type": "frontend",
+      "label": "Chat + ops page",
+      "sublabel": "static HTML/JS",
+      "sources": [
+        {
+          "path": "setuhaul/static/index.html",
+          "line": 171,
+          "end_line": 175,
+          "label": "api() fetch helper"
+        },
+        {
+          "path": "setuhaul/static/index.html",
+          "line": 209,
+          "end_line": 222,
+          "label": "send chat message"
+        },
+        {
+          "path": "setuhaul/static/index.html",
+          "line": 276,
+          "end_line": 281,
+          "label": "replan buttons"
+        }
+      ],
+      "pos": [
+        80,
+        160
+      ]
+    },
+    {
+      "id": "gate",
+      "type": "security",
+      "label": "Password gate",
+      "sublabel": "Basic auth + chat limit",
+      "sources": [
+        {
+          "path": "setuhaul/access.py",
+          "line": 27,
+          "end_line": 41,
+          "label": "PasswordGate"
+        },
+        {
+          "path": "setuhaul/access.py",
+          "line": 44,
+          "end_line": 69,
+          "label": "ChatLimiter"
+        },
+        {
+          "path": "setuhaul/api.py",
+          "line": 32,
+          "end_line": 33,
+          "label": "middleware installed"
+        }
+      ],
+      "pos": [
+        80,
+        300
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "FastAPI app",
+      "sublabel": "uvicorn :8080",
+      "sources": [
+        {
+          "path": "setuhaul/api.py",
+          "line": 117,
+          "end_line": 126,
+          "label": "chat route"
+        },
+        {
+          "path": "setuhaul/api.py",
+          "line": 139,
+          "end_line": 155,
+          "label": "replan routes"
+        },
+        {
+          "path": "setuhaul/api.py",
+          "line": 214,
+          "end_line": 235,
+          "label": "race route"
+        }
+      ],
+      "pos": [
+        80,
+        430
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "Agent loop",
+      "sublabel": "up to 8 tool rounds",
+      "sources": [
+        {
+          "path": "setuhaul/agent.py",
+          "line": 134,
+          "end_line": 167,
+          "label": "handle_message"
+        },
+        {
+          "path": "setuhaul/agent.py",
+          "line": 199,
+          "end_line": 260,
+          "label": "model + tool loop"
+        },
+        {
+          "path": "setuhaul/agent.py",
+          "line": 263,
+          "end_line": 287,
+          "label": "reply check + repair"
+        }
+      ],
+      "pos": [
+        400,
+        430
+      ]
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "label": "Guardrails",
+      "sublabel": "input · tool · reply",
+      "sources": [
+        {
+          "path": "setuhaul/guardrails.py",
+          "line": 70,
+          "end_line": 82,
+          "label": "screen_input"
+        },
+        {
+          "path": "setuhaul/guardrails.py",
+          "line": 102,
+          "end_line": 120,
+          "label": "gate_tool"
+        },
+        {
+          "path": "setuhaul/guardrails.py",
+          "line": 166,
+          "end_line": 184,
+          "label": "check_reply"
+        }
+      ],
+      "pos": [
+        400,
+        300
+      ]
+    },
+    {
+      "id": "llm",
+      "type": "external",
+      "label": "Claude Haiku 4.5",
+      "sublabel": "via OpenRouter",
+      "sources": [
+        {
+          "path": "setuhaul/llm.py",
+          "line": 46,
+          "end_line": 117,
+          "label": "OpenRouterModel"
+        },
+        {
+          "path": "setuhaul/llm.py",
+          "line": 142,
+          "end_line": 146,
+          "label": "Bedrock if no key"
+        }
+      ],
+      "pos": [
+        740,
+        430
+      ]
+    },
+    {
+      "id": "tools",
+      "type": "backend",
+      "label": "Agent tools",
+      "sublabel": "7 scoped tools",
+      "sources": [
+        {
+          "path": "setuhaul/tools.py",
+          "line": 238,
+          "end_line": 251,
+          "label": "tools.call dispatch"
+        },
+        {
+          "path": "setuhaul/tools.py",
+          "line": 144,
+          "end_line": 156,
+          "label": "hold + confirm"
+        },
+        {
+          "path": "setuhaul/tools.py",
+          "line": 167,
+          "end_line": 175,
+          "label": "escalate tool"
+        }
+      ],
+      "pos": [
+        400,
+        580
+      ]
+    },
+    {
+      "id": "capacity",
+      "type": "backend",
+      "label": "Capacity layer",
+      "sublabel": "decides slots",
+      "sources": [
+        {
+          "path": "setuhaul/capacity.py",
+          "line": 416,
+          "end_line": 472,
+          "label": "hold_slot txn"
+        },
+        {
+          "path": "setuhaul/capacity.py",
+          "line": 475,
+          "end_line": 553,
+          "label": "confirm_booking txn"
+        },
+        {
+          "path": "setuhaul/capacity.py",
+          "line": 713,
+          "end_line": 785,
+          "label": "Hungarian replan"
+        }
+      ],
+      "pos": [
+        80,
+        580
+      ]
+    },
+    {
+      "id": "escalation",
+      "type": "backend",
+      "label": "Escalation",
+      "sublabel": "hand-off to a person",
+      "sources": [
+        {
+          "path": "setuhaul/escalation.py",
+          "line": 33,
+          "end_line": 94,
+          "label": "escalate"
+        }
+      ],
+      "pos": [
+        400,
+        730
+      ]
+    },
+    {
+      "id": "sqlite",
+      "type": "database",
+      "label": "SQLite",
+      "sublabel": "system of record",
+      "sources": [
+        {
+          "path": "setuhaul/db.py",
+          "line": 20,
+          "end_line": 24,
+          "label": "one claim per slot"
+        },
+        {
+          "path": "setuhaul/db.py",
+          "line": 95,
+          "end_line": 101,
+          "label": "connect"
+        }
+      ],
+      "pos": [
+        80,
+        730
+      ]
+    },
+    {
+      "id": "upstash",
+      "type": "database",
+      "label": "Upstash Redis",
+      "sublabel": "chat memory, 24h TTL",
+      "sources": [
+        {
+          "path": "setuhaul/memory.py",
+          "line": 56,
+          "end_line": 86,
+          "label": "UpstashMemory"
+        },
+        {
+          "path": "setuhaul/memory.py",
+          "line": 89,
+          "end_line": 93,
+          "label": "chosen when keys set"
+        }
+      ],
+      "pos": [
+        740,
+        580
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "AWS ECS Express · us-east-1 · one container",
+      "wraps": [
+        "gate",
+        "api",
+        "agent",
+        "guard",
+        "tools",
+        "capacity",
+        "escalation",
+        "sqlite"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "driver-page",
+      "from": "driver",
+      "to": "page",
+      "label": "chats",
+      "variant": "emphasis"
+    },
+    {
+      "id": "ops-page",
+      "from": "ops",
+      "to": "page",
+      "label": "replan · race"
+    },
+    {
+      "id": "page-gate",
+      "from": "page",
+      "to": "gate",
+      "label": "HTTPS JSON",
+      "variant": "emphasis"
+    },
+    {
+      "id": "gate-api",
+      "from": "gate",
+      "to": "api",
+      "label": "authorized",
+      "variant": "security"
+    },
+    {
+      "id": "api-agent",
+      "from": "api",
+      "to": "agent",
+      "label": "message",
+      "variant": "emphasis"
+    },
+    {
+      "id": "agent-guard",
+      "from": "agent",
+      "to": "guard",
+      "label": "check each step",
+      "variant": "security"
+    },
+    {
+      "id": "agent-llm",
+      "from": "agent",
+      "to": "llm",
+      "label": "converse + tool use",
+      "variant": "emphasis"
+    },
+    {
+      "id": "agent-tools",
+      "from": "agent",
+      "to": "tools",
+      "label": "gated calls",
+      "variant": "emphasis"
+    },
+    {
+      "id": "tools-capacity",
+      "from": "tools",
+      "to": "capacity",
+      "label": "find · hold · book"
+    },
+    {
+      "id": "tools-escalation",
+      "from": "tools",
+      "to": "escalation",
+      "label": "no slot"
+    },
+    {
+      "id": "api-capacity",
+      "from": "api",
+      "to": "capacity",
+      "label": "ops replan"
+    },
+    {
+      "id": "capacity-sqlite",
+      "from": "capacity",
+      "to": "sqlite",
+      "label": "write txn",
+      "variant": "emphasis"
+    },
+    {
+      "id": "escalation-sqlite",
+      "from": "escalation",
+      "to": "sqlite",
+      "label": "insert"
+    },
+    {
+      "id": "agent-upstash",
+      "from": "agent",
+      "to": "upstash",
+      "label": "load · save thread",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "The model talks, code decides",
+      "items": [
+        "Claude only sees slots through tool results",
+        "Holds and bookings run inside BEGIN IMMEDIATE",
+        "A slot primary key blocks double booking"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Guardrails",
+      "items": [
+        "Safety words escalate without asking the model",
+        "A booking needs an earlier hold and a clear yes",
+        "Replies may only name docks and times from tools"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Configuration",
+      "items": [
+        "Bedrock is used when OPENROUTER_API_KEY is unset",
+        "Memory falls back to SQLite without Upstash keys",
+        "Replan is ops-only; the chat agent cannot call it"
+      ]
+    }
+  ]
+}

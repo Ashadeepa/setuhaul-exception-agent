@@ -11,3 +11,6 @@ __pycache__/
 deploy/.state*
 deploy/.last-output.json
 deploy/.describe.json
+
+# Archify working folders (the published diagram lives in docs/architecture/)
+.archify/

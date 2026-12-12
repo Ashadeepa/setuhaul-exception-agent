@@ -58,6 +58,18 @@ flowchart LR
 | Database | `slot_claims` primary key: one slot, one claim | Allow two holds or bookings on one slot |
 | People (`escalation.py`) | Get a complete record for no-slot, priority, approval, safety and data-conflict cases | Get marked "escalated" when nobody could be reached |
 
+### Architecture diagram
+
+The deployed system as built: every box cites the source lines it is drawn from, checked against
+commit `fcf9440`.
+
+![SetuHaul architecture: driver and ops page, password gate, FastAPI, agent loop with guardrails, tools, capacity layer, escalation and SQLite inside one ECS Express container; Claude via OpenRouter and Upstash Redis outside](docs/architecture/setuhaul-architecture.png)
+
+[`docs/architecture/setuhaul-architecture.html`](docs/architecture/setuhaul-architecture.html) is the
+interactive version (light/dark, animated flow, links to the cited code); download it and open it in a
+browser. It is generated with [Archify](https://github.com/tt-a1i/archify) from
+[`setuhaul-architecture.architecture.json`](docs/architecture/setuhaul-architecture.architecture.json).
+
 ## Slot states (brief decision 6)
 
 | State | Meaning | Who moves it | What the driver hears |
