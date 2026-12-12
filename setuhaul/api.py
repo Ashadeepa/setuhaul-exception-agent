@@ -11,11 +11,11 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import access, agent, capacity as cap, clock, db, escalation, llm, mailer, memory as mem
+from . import access, agent, capacity as cap, clock, db, escalation, llm, mailer, memory as mem, tools
 from .config import load_env
 
 load_env()
@@ -302,3 +302,81 @@ def run_race(slot_id: str, shipment_ids: list[str], *, confirm: bool = True) -> 
                        if s not in winners},
             "claims_on_slot": claims, "active_appointments_on_slot": active,
             "double_booked": active > 1 or claims > 1}
+
+
+# ------------------------------------------------ internal: called by the agent loop in AgentCore
+
+class ToolCall(BaseModel):
+    thread_id: str
+    driver_id: str
+    name: str
+    args: dict = {}
+    facts: dict = {}
+
+
+class LogEntry(BaseModel):
+    thread_id: str
+    driver_id: str
+    actor: str
+    action: str
+    shipment_id: str | None = None
+    outcome: str
+    detail: dict = {}
+
+
+class ShipmentNote(BaseModel):
+    thread_id: str
+    driver_id: str
+    shipment_id: str
+
+
+def _internal(con, authorization: str | None, thread_id: str, driver_id: str):
+    """Bearer-token check, then the thread must exist and belong to that driver."""
+    import secrets
+    token = os.environ.get("AGENT_INTERNAL_TOKEN")
+    if not token:
+        raise HTTPException(404, "Not found")
+    given = (authorization or "").removeprefix("Bearer ").strip()
+    if not secrets.compare_digest(given.encode(), token.encode()):
+        raise HTTPException(401, "Bad internal token")
+    row = con.execute("SELECT driver_id FROM chat_threads WHERE thread_id=?", (thread_id,)).fetchone()
+    if row is None or row["driver_id"] != driver_id:
+        raise HTTPException(403, "Thread does not belong to this driver")
+
+
+@app.post("/internal/agent/tool")
+def internal_tool(body: ToolCall, authorization: str | None = Header(default=None)):
+    """Run one gated tool call for the remote agent; tools stay scoped to the thread's driver."""
+    con = _con()
+    try:
+        _internal(con, authorization, body.thread_id, body.driver_id)
+        facts = body.facts
+        ctx = tools.ToolContext(con, body.driver_id, body.thread_id, facts, facts.setdefault("transcript", []))
+        result, is_error = tools.call(ctx, body.name, body.args)
+        return {"result": json.loads(json.dumps(result, default=str)), "is_error": is_error, "facts": facts}
+    finally:
+        con.close()
+
+
+@app.post("/internal/agent/log")
+def internal_log(body: LogEntry, authorization: str | None = Header(default=None)):
+    con = _con()
+    try:
+        _internal(con, authorization, body.thread_id, body.driver_id)
+        cap.log(con, body.actor, body.action, body.shipment_id, body.outcome, body.detail)
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+@app.post("/internal/agent/note")
+def internal_note(body: ShipmentNote, authorization: str | None = Header(default=None)):
+    con = _con()
+    try:
+        _internal(con, authorization, body.thread_id, body.driver_id)
+        con.execute("UPDATE chat_threads SET shipment_id=COALESCE(shipment_id, ?) WHERE thread_id=?",
+                    (body.shipment_id, body.thread_id))
+        return {"ok": True}
+    finally:
+        con.close()
+

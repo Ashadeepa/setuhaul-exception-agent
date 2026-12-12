@@ -116,6 +116,19 @@ ENV_VARS="$ENV_VARS{\"name\":\"CHAT_LIMIT_PER_DAY\",\"value\":\"${CHAT_LIMIT_PER
 [ -n "${BEDROCK_MODEL_ID:-}" ] && ENV_VARS="$ENV_VARS,{\"name\":\"BEDROCK_MODEL_ID\",\"value\":\"$BEDROCK_MODEL_ID\"}"
 [ -n "${OPENROUTER_API_KEY:-}" ] && ENV_VARS="$ENV_VARS,{\"name\":\"OPENROUTER_MODEL\",\"value\":\"${OPENROUTER_MODEL:-anthropic/claude-haiku-4.5}\"}"
 [ -n "${EMAIL_FROM:-}" ] && ENV_VARS="$ENV_VARS,{\"name\":\"EMAIL_FROM\",\"value\":\"$EMAIL_FROM\"}"
+# Agent loop placement: "local" (default, in this container) or "agentcore" (deploy/deploy-agentcore.sh).
+AGENT_RUNTIME=${AGENT_RUNTIME:-local}
+if [ "$AGENT_RUNTIME" = agentcore ]; then
+  [ -z "${AGENTCORE_RUNTIME_ARN:-}" ] && [ -f deploy/.agentcore-state ] \
+    && AGENTCORE_RUNTIME_ARN=$(grep '^RUNTIME_ARN=' deploy/.agentcore-state | cut -d= -f2-)
+  [ -n "${AGENTCORE_RUNTIME_ARN:-}" ] && [ -n "${AGENT_INTERNAL_TOKEN:-}" ] \
+    || die "AGENT_RUNTIME=agentcore needs AGENTCORE_RUNTIME_ARN and AGENT_INTERNAL_TOKEN (run make deploy-agentcore)"
+  ENV_VARS="$ENV_VARS,{\"name\":\"AGENT_RUNTIME\",\"value\":\"agentcore\"},{\"name\":\"AGENTCORE_RUNTIME_ARN\",\"value\":\"$AGENTCORE_RUNTIME_ARN\"}"
+  SECRET_ENV="$SECRET_ENV,{\"name\":\"AGENT_INTERNAL_TOKEN\",\"value\":\"$AGENT_INTERNAL_TOKEN\"}"
+  ok "Agent loop: AgentCore runtime $AGENTCORE_RUNTIME_ARN"
+else
+  ok "Agent loop: in this container"
+fi
 [ -n "${EMAIL_REDIRECT_TO:-}" ] && ENV_VARS="$ENV_VARS,{\"name\":\"EMAIL_REDIRECT_TO\",\"value\":\"$EMAIL_REDIRECT_TO\"}"
 CONTAINER=$(cat <<JSON
 {"image":"$REPO:$TAG","containerPort":8080,

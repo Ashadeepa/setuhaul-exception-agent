@@ -10,6 +10,12 @@ The manual steps below are the same thing, spelled out.
 
 Run everything from the repository root on your Mac. Total time: about 20 minutes, most of it waiting.
 
+> **Optional: agent loop on AWS Bedrock AgentCore.** After `make deploy`, `make deploy-agentcore`
+> (`deploy/deploy-agentcore.sh`) pushes the ARM64 agent image to ECR, creates the runtime and its role,
+> and redeploys ECS with `AGENT_RUNTIME=agentcore`; `make teardown-agentcore` reverses it. The database
+> stays in the ECS container either way. See "Two deployments" in the README. Not yet run against AWS:
+> AgentCore Runtime is restricted on this project's account.
+
 > **Run one copy only.** The prototype keeps bookings in SQLite inside the container. Two copies would
 > each have their own database and disagree. The scaling target below fixes the task count at 1.
 > Each restart or redeploy resets the data to the 4 August snapshot, which is what a demo wants.

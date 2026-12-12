@@ -27,7 +27,8 @@ WINDOW_SECONDS = 600
 class PasswordGate(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         password = os.environ.get("DEMO_PASSWORD")
-        if not password or request.url.path in OPEN_PATHS:
+        # /internal/agent/* is called by the AgentCore runtime and checks its own bearer token.
+        if not password or request.url.path in OPEN_PATHS or request.url.path.startswith("/internal/agent/"):
             return await call_next(request)
         header = request.headers.get("authorization", "")
         if header.lower().startswith("basic "):

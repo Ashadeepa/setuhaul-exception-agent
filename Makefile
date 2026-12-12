@@ -2,7 +2,7 @@
 VENV := .venv
 PY   := $(VENV)/bin/python
 
-.PHONY: run test scenario scenario-live integrity evals deploy teardown clean
+.PHONY: run run-split test scenario scenario-live integrity evals deploy teardown deploy-agentcore teardown-agentcore clean
 
 $(VENV)/.installed: requirements.txt requirements-dev.txt
 	python3 -m venv $(VENV)
@@ -11,6 +11,9 @@ $(VENV)/.installed: requirements.txt requirements-dev.txt
 
 run: $(VENV)/.installed          ## start the chat + ops panel on http://localhost:8000
 	$(VENV)/bin/uvicorn setuhaul.api:app --port 8000
+
+run-split: $(VENV)/.installed    ## same app, but the agent loop runs in its AgentCore container (Docker)
+	./scripts/run_split.sh
 
 test: $(VENV)/.installed         ## all tests, no AWS needed
 	$(PY) -m pytest -q
@@ -32,6 +35,12 @@ deploy:                          ## build, push and run on AWS ECS Express Mode;
 
 teardown:                        ## delete the AWS demo (service, load balancer, image, secrets)
 	./deploy/teardown.sh
+
+deploy-agentcore:                ## move the agent loop to AWS Bedrock AgentCore (after make deploy)
+	./deploy/deploy-agentcore.sh
+
+teardown-agentcore:              ## delete the AgentCore runtime; ECS runs the agent itself again
+	./deploy/teardown-agentcore.sh
 
 clean:
 	rm -rf $(VENV) var

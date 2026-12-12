@@ -6,6 +6,15 @@
       "Effect": "Allow",
       "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
       "Resource": "*"
+    },
+    {
+      "Sid": "InvokeSetuHaulAgentRuntime",
+      "Effect": "Allow",
+      "Action": ["bedrock-agentcore:InvokeAgentRuntime"],
+      "Resource": [
+        "arn:aws:bedrock-agentcore:*:*:runtime/setuhaul_agent-*",
+        "arn:aws:bedrock-agentcore:*:*:runtime/setuhaul_agent-*/runtime-endpoint/*"
+      ]
     }
   ]
 }

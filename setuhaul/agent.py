@@ -9,10 +9,9 @@ import re
 import secrets
 import uuid
 
-from . import capacity as cap, clock, db, escalation, guardrails as gr, llm, memory as mem, tools
+from . import capacity as cap, clock, db, escalation, guardrails as gr, llm, memory as mem, remote, tools
+from . import turn as turn_loop
 
-MAX_TOOL_ROUNDS = 8
-HISTORY_LIMIT = 40
 DEDUPE_WINDOW_MIN = 5
 SHORT_REPLY_WORDS = 3  # "yes", "ok book it": may legitimately repeat once the agent asks again
 
@@ -120,17 +119,6 @@ def _last_reply(con, thread_id: str) -> str | None:
     return r["message_text"] if r else None
 
 
-def _trim(messages: list) -> list:
-    """Keep recent history, cutting only at a plain driver message so tool calls stay paired."""
-    if len(messages) <= HISTORY_LIMIT:
-        return messages
-    for i in range(len(messages) - HISTORY_LIMIT, len(messages)):
-        m = messages[i]
-        if m["role"] == "user" and any("text" in b for b in m["content"]):
-            return messages[i:]
-    return messages[-HISTORY_LIMIT:]
-
-
 def handle_message(thread_id: str, text: str, *, external_id: str | None = None,
                    memory: mem.Memory | None = None, model: llm.Model | None = None) -> dict:
     con = db.connect()
@@ -196,6 +184,24 @@ def _safety_turn(con, memory, thread_id: str, thread, driver, verdict: gr.InputV
             "guardrails": [event]}
 
 
+class LocalBackend:
+    """Turn backend for the in-process agent: tools and logs go straight to SQLite."""
+
+    def __init__(self, con, driver_id: str, thread_id: str, transcript: list):
+        self.con, self.driver_id, self.thread_id, self.transcript = con, driver_id, thread_id, transcript
+
+    def call_tool(self, name: str, args: dict, facts: dict) -> tuple[dict, bool]:
+        ctx = tools.ToolContext(self.con, self.driver_id, self.thread_id, facts, self.transcript)
+        return tools.call(ctx, name, args)
+
+    def log(self, actor, action, shipment_id, outcome, detail) -> None:
+        cap.log(self.con, actor, action, shipment_id, outcome, detail)
+
+    def note_shipment(self, shipment_id: str) -> None:
+        self.con.execute("UPDATE chat_threads SET shipment_id=COALESCE(shipment_id, ?) WHERE thread_id=?",
+                         (shipment_id, self.thread_id))
+
+
 def _run_turn(con, memory, model, thread_id: str, driver, verdict: gr.InputVerdict, now: str) -> dict:
     state = memory.load(thread_id)
     facts = state["facts"]
@@ -204,84 +210,24 @@ def _run_turn(con, memory, model, thread_id: str, driver, verdict: gr.InputVerdi
     messages.append({"role": "user", "content": [{"text": verdict.model_text}]})
     transcript = facts.setdefault("transcript", [])
     transcript.append({"t": clock.hhmm(now), "from": "driver", "text": verdict.text})
-    events = [{"stage": "input", "code": f} for f in verdict.flags]
+    input_events = [{"stage": "input", "code": f} for f in verdict.flags]
 
-    ctx = tools.ToolContext(con, driver["driver_id"], thread_id, facts, transcript)
     system = SYSTEM.format(date="4 August 2026", now=clock.hhmm(now), driver_name=driver["driver_name"],
                            driver_id=driver["driver_id"], earlier=_earlier_messages(con, driver["driver_id"], now))
-    model = model or llm.get_model()
-    tool_config = tools.bedrock_tool_config()
-    tool_log: list[dict] = []
-    reply = ""
-    for _ in range(MAX_TOOL_ROUNDS):
-        resp = model.converse(system=system, messages=_trim(messages), tool_config=tool_config)
-        out = resp["output"]["message"]
-        messages.append(out)
-        uses = [b["toolUse"] for b in out["content"] if "toolUse" in b]
-        if resp.get("stopReason") != "tool_use" or not uses:
-            reply = "\n".join(b["text"] for b in out["content"] if "text" in b).strip()
-            break
-        results = []
-        for u in uses:
-            args = u.get("input") or {}
-            try:
-                gr.gate_tool(u["name"], args, facts, turn=turn, driver_text=verdict.text)
-                result, is_error = tools.call(ctx, u["name"], args)
-            except gr.GateRefusal as g:
-                result, is_error = {"ok": False, "code": g.code, "message": g.message}, True
-                events.append({"stage": "tool", "code": g.code, "tool": u["name"]})
-                cap.log(con, "guardrail", f"gate:{u['name']}", args.get("shipment_id"), g.code, args)
-            gr.record_tool_result(u["name"], args, result, not is_error, facts, turn=turn)
-            sid = args.get("shipment_id")
-            if sid and not is_error:
-                con.execute("UPDATE chat_threads SET shipment_id=COALESCE(shipment_id, ?) WHERE thread_id=?",
-                            (sid, thread_id))
-            tool_log.append({"tool": u["name"], "input": args, "ok": not is_error, "result": result})
-            results.append({"toolResult": {"toolUseId": u["toolUseId"],
-                                           "content": [{"json": json.loads(json.dumps(result, default=str))}],
-                                           "status": "error" if is_error else "success"}})
-        messages.append({"role": "user", "content": results})
+    if remote.agent_runtime() == "agentcore" and model is None:
+        out = remote.AgentCoreClient.from_env().run_turn(
+            thread_id=thread_id, driver_id=driver["driver_id"], system=system, messages=messages, facts=facts,
+            turn=turn, driver_text=verdict.text)
     else:
-        reply = ""
-        events.append({"stage": "output", "code": "TOOL_LOOP_LIMIT"})
-
-    reply, out_events = _validate_reply(con, model, system, tool_config, messages, reply, facts, tool_log)
-    events += out_events
-    if messages and messages[-1]["role"] == "assistant":
-        messages[-1] = {"role": "assistant", "content": [{"text": reply}]}
-    else:
-        messages.append({"role": "assistant", "content": [{"text": reply}]})
+        backend = LocalBackend(con, driver["driver_id"], thread_id, transcript)
+        out = turn_loop.run(model or llm.get_model(), backend, system=system, messages=messages, facts=facts,
+                            turn=turn, driver_text=verdict.text)
+    reply, facts = out["reply"], out["facts"]
+    transcript = facts.setdefault("transcript", [])
     now = clock.now(con)
     _store_message(con, thread_id, "AGENT", "agent", reply, now)
     transcript.append({"t": clock.hhmm(now), "from": "agent", "text": reply})
-    state["messages"] = messages
+    state["messages"], state["facts"] = out["messages"], facts
     memory.save(thread_id, state)
-    return {"thread_id": thread_id, "duplicate": False, "reply": reply, "tool_calls": tool_log,
-            "guardrails": events}
-
-
-def _validate_reply(con, model, system, tool_config, messages, reply, facts, tool_log):
-    """Check the reply against tool results; one repair attempt, then a template reply."""
-    events = []
-    problems = gr.check_reply(reply, facts, tool_log) if reply else ["EMPTY_REPLY"]
-    if not problems:
-        return reply, events
-    events.append({"stage": "output", "code": "REPLY_BLOCKED", "problems": problems})
-    cap.log(con, "guardrail", "check_reply", None, "BLOCKED", {"problems": problems, "reply": reply})
-    attempt = list(messages)
-    if attempt and attempt[-1]["role"] != "assistant":
-        attempt.append({"role": "assistant", "content": [{"text": reply or "(no reply)"}]})
-    attempt.append({"role": "user", "content": [{"text": gr.repair_prompt(problems)}]})
-    try:
-        resp = model.converse(system=system, messages=_trim(attempt), tool_config=tool_config)
-        fixed = "\n".join(b["text"] for b in resp["output"]["message"]["content"] if "text" in b).strip()
-    except (IndexError, KeyError):
-        fixed = ""
-    if fixed and resp.get("stopReason") != "tool_use" and not gr.check_reply(fixed, facts, tool_log):
-        events.append({"stage": "output", "code": "REPLY_REPAIRED"})
-        cap.log(con, "guardrail", "check_reply", None, "REPAIRED", {"reply": fixed})
-        return fixed, events
-    safe = gr.fallback_reply(tool_log)
-    events.append({"stage": "output", "code": "FALLBACK_REPLY"})
-    cap.log(con, "guardrail", "check_reply", None, "FALLBACK", {"reply": safe})
-    return safe, events
+    return {"thread_id": thread_id, "duplicate": False, "reply": reply, "tool_calls": out["tool_calls"],
+            "guardrails": input_events + out["guardrails"]}

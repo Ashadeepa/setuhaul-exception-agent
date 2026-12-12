@@ -22,7 +22,7 @@
 
 ## 3. Prototype
 
-**How to run it (one command):** `make run` (creates a virtual environment, installs pinned versions, starts http://localhost:8000). Set `BEDROCK_MODEL_ID` + `AWS_REGION`, or `OPENROUTER_API_KEY`, in `.env` first (copy `.env.example`). `make test` runs all 107 tests with no AWS or network needed.
+**How to run it (one command):** `make run` (creates a virtual environment, installs pinned versions, starts http://localhost:8000). Set `BEDROCK_MODEL_ID` + `AWS_REGION`, or `OPENROUTER_API_KEY`, in `.env` first (copy `.env.example`). `make test` runs all 125 tests with no AWS or network needed.
 
 ## 4. Scenario run
 

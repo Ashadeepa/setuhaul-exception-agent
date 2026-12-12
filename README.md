@@ -24,11 +24,14 @@ Summary sheet: [`docs/SUBMISSION.md`](docs/SUBMISSION.md).
 | Command | Does |
 | --- | --- |
 | `make run` | Creates `.venv`, installs pinned versions, starts the app on http://localhost:8000 |
+| `make run-split` | The same app, with the agent loop in its AgentCore container (needs Docker) |
 | `make test` | All tests (no AWS needed) |
 | `make scenario` | Scenario run with a scripted agent, writes `docs/scenario_run.md` |
 | `make scenario-live` | The same scenario on the real model (Bedrock or OpenRouter), writes `docs/scenario_run_live.md` |
 | `make integrity` | Integrity proof, writes `docs/integrity_result.md` |
 | `make evals` | Eval suite on the real model, 3 repeats |
+| `make deploy` / `make teardown` | Host the app on AWS ECS Express Mode / remove it |
+| `make deploy-agentcore` / `make teardown-agentcore` | Move the agent loop to AWS Bedrock AgentCore / move it back |
 
 ## The one design rule
 
@@ -179,13 +182,54 @@ every confirmed rebooking emails the facility's warehouse coordinator.
 
 The ops panel lists recent emails with their status and any reason they were not sent.
 
+### Two deployments: the agent in the app, or in AWS Bedrock AgentCore
+
+The same code runs either way; `AGENT_RUNTIME` picks where the agent loop (model calls, tool gates,
+reply checks) runs. The database, the capacity decisions, the ops panel and memory stay in the app in
+both, so "one slot, one booking" holds no matter where the agent thinks.
+
+| | `AGENT_RUNTIME=local` (default) | `AGENT_RUNTIME=agentcore` |
+| --- | --- | --- |
+| Agent loop | inside the FastAPI process | AgentCore Runtime, one micro-VM per chat thread (`agentcore/app.py`) |
+| Tool calls | direct, on the SQLite connection | `POST /internal/agent/tool` back to the app, bearer-token protected |
+| Locally | `make run` | `make run-split` (the ARM64 agent container on :8081, the app on :8000) |
+| On AWS | `make deploy` | `make deploy`, then `make deploy-agentcore` |
+
+How a turn flows in AgentCore mode: the app does the stateful work first (duplicate check, storing
+the message, the safety screen, loading memory), sends the system prompt, conversation and memory
+facts to the runtime, and the runtime runs `setuhaul/turn.py`, the same loop the app runs locally.
+Each tool call it makes goes back to the app and runs there, inside the usual transaction, scoped to
+the thread's driver; the runtime gets only the result. The runtime takes the app's URL and token
+from its own environment, never from the request, so a forged invocation cannot redirect its calls.
+
+| Variable | Side | Purpose |
+| --- | --- | --- |
+| `AGENT_RUNTIME` | app | `local` or `agentcore` |
+| `AGENTCORE_RUNTIME_ARN` | app | The deployed runtime (set by `make deploy-agentcore`) |
+| `AGENTCORE_URL` | app | Or an AgentCore-compatible container to call directly (`make run-split` uses this) |
+| `AGENT_INTERNAL_TOKEN` | both | Shared token for `/internal/agent/*`; the endpoints are off without it |
+| `SETUHAUL_API_URL` | runtime | Where the app's internal endpoints are |
+
+**Status.**
+
+| | On your machine | On AWS |
+| --- | --- | --- |
+| Agent in the app | ✅ `make run` | ✅ `make deploy` (ran the live demo) |
+| Agent in AgentCore | ✅ `make run-split`, tested with the real model | ❌ not yet: `make deploy-agentcore` is written, but this project's AWS account has AgentCore Runtime restricted (`CreateAgentRuntime` fails with `maxAgents limit exceeded` while Service Quotas shows the default), so it waits on the account admin or AWS Support |
+
+`make run-split` runs the same ARM64 container AgentCore would, and the app runs without a model key of
+its own, so every reply provably comes from the container; a full find-hold-book conversation lands in
+the app's database. `tests/test_agentcore.py` covers the split with both apps in-process, talking over
+their real HTTP endpoints.
+
 ## Tests and the integrity proof
 
 ```bash
 pytest -q
 ```
 
-107 tests, no AWS or network needed (a scripted model stands in for the real one):
+125 tests, no AWS or network needed (a scripted model stands in for the real one). Tests ignore
+settings in your `.env` (password, Upstash, email, agent runtime) unless a test sets one itself.
 
 - `tests/test_integrity.py` (**deliverable 5**). Seven trucks hold and confirm the same slot at the
   same instant, each on its own connection, released by a barrier. Run 20 times: every round has
@@ -197,6 +241,8 @@ pytest -q
   escalation routing, and the Upstash client.
 - `tests/test_guardrails.py`: each input, tool and output guardrail, alone and inside the agent loop.
 - `tests/test_evals.py`: the eval harness and its graders.
+- `tests/test_mailer.py`: the email outbox, delivery, retries and skipped addresses.
+- `tests/test_agentcore.py`: the AgentCore split, including the internal endpoints' token and driver checks.
 
 The ops panel's **Run race** button runs the same race live against the current data.
 
@@ -322,7 +368,9 @@ setuhaul/
   capacity.py    feasibility, holds, bookings (the decisions)
   tools.py       the 9 tools the agent can call, with Bedrock-style schemas
   guardrails.py  input screening, tool gates, output validation
-  agent.py       Converse tool-use loop, dedupe, memory, thread handling
+  agent.py       message handling: dedupe, safety screen, memory, threads; runs a turn here or in AgentCore
+  turn.py        one agent turn: model loop, tool gates, reply check (same code in both deployments)
+  remote.py      the AgentCore split: runtime client, and the backend that calls the app over HTTP
   llm.py         Bedrock and OpenRouter clients; ScriptedModel for tests
   memory.py      SQLite and Upstash memory stores
   escalation.py  routing and hand-off records
@@ -332,11 +380,12 @@ setuhaul/
   api.py         FastAPI app
   access.py      demo password and chat message caps
   static/        one-page chat and ops panel
+agentcore/       AgentCore Runtime entrypoint (/ping, /invocations) and its ARM64 Dockerfile
 evals/           eval cases, graders, runner, optional judge
 data/seed.db     the snapshot from the data package
 docs/            submission documents, data audit queries, constraint probe, database guide
-scripts/         scenario run and integrity proof
-deploy/          AWS ECS Express Mode guide and IAM policy
+scripts/         scenario run, integrity proof, local AgentCore split (run_split.sh)
+deploy/          ECS Express Mode and AgentCore deploy/teardown scripts, guide and IAM policy
 Dockerfile       one container, port 8080
 tests/
 ```
