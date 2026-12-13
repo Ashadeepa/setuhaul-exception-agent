@@ -17,7 +17,7 @@ FDE Academy challenge, deliverable 3 (working prototype) and deliverable 5 (inte
 | 6 | Client readout | [`docs/client_readout.md`](docs/client_readout.md) |
 | + | Scheduling tool | [`setuhaul/capacity.py`](setuhaul/capacity.py) `full_facility_replan` / `apply_facility_replan` (Hungarian algorithm, multi-truck), ops panel "Facility replan" section, `/api/ops/replan` + `/api/ops/replan/apply` |
 
-Summary sheet: [`docs/SUBMISSION.md`](docs/SUBMISSION.md).
+Summary sheet: [`docs/SUBMISSION.md`](docs/SUBMISSION.md) · as submitted: [`setuhaul_submission.pdf`](setuhaul_submission.pdf) · improved after submission (ops emails, AgentCore option, architecture diagrams): [`setuhaul_submission_improved.pdf`](setuhaul_submission_improved.pdf).
 
 ## Commands
 
