@@ -195,6 +195,12 @@ both, so "one slot, one booking" holds no matter where the agent thinks.
 | Locally | `make run` | `make run-split` (the ARM64 agent container on :8081, the app on :8000) |
 | On AWS | `make deploy` | `make deploy`, then `make deploy-agentcore` |
 
+![SetuHaul with the agent on AWS Bedrock AgentCore: message handling in ECS invokes the agent turn in AgentCore, which calls Claude and checks its guardrails; every tool call returns to ECS through the token-protected internal agent API, so tools, capacity, escalation and SQLite stay in ECS](docs/architecture/setuhaul-agentcore.png)
+
+Interactive version: [`docs/architecture/setuhaul-agentcore.html`](docs/architecture/setuhaul-agentcore.html)
+(download and open in a browser), source
+[`setuhaul-agentcore.architecture.json`](docs/architecture/setuhaul-agentcore.architecture.json).
+
 How a turn flows in AgentCore mode: the app does the stateful work first (duplicate check, storing
 the message, the safety screen, loading memory), sends the system prompt, conversation and memory
 facts to the runtime, and the runtime runs `setuhaul/turn.py`, the same loop the app runs locally.

@@ -1,0 +1,616 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "SetuHaul with the Agent on AWS Bedrock AgentCore",
+    "output": "docs/architecture/setuhaul-agentcore.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Ashadeepa/setuhaul-exception-agent.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "b46e77787dc2e6c94854b8ab448aee2f4a9822d4"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "driver",
+      "type": "external",
+      "label": "Driver",
+      "sublabel": "running late",
+      "pos": [
+        80,
+        40
+      ]
+    },
+    {
+      "id": "ops",
+      "type": "external",
+      "label": "Ops staff",
+      "sublabel": "facility desk",
+      "pos": [
+        400,
+        40
+      ]
+    },
+    {
+      "id": "page",
+      "type": "frontend",
+      "label": "Chat + ops page",
+      "sublabel": "static HTML/JS",
+      "sources": [
+        {
+          "path": "setuhaul/static/index.html",
+          "line": 174,
+          "end_line": 178,
+          "label": "api() fetch helper"
+        },
+        {
+          "path": "setuhaul/static/index.html",
+          "line": 212,
+          "end_line": 223,
+          "label": "send chat message"
+        }
+      ],
+      "pos": [
+        80,
+        160
+      ]
+    },
+    {
+      "id": "gate",
+      "type": "security",
+      "label": "Password gate",
+      "sublabel": "Basic auth + chat limit",
+      "sources": [
+        {
+          "path": "setuhaul/access.py",
+          "line": 27,
+          "end_line": 42,
+          "label": "PasswordGate"
+        },
+        {
+          "path": "setuhaul/access.py",
+          "line": 45,
+          "end_line": 70,
+          "label": "ChatLimiter"
+        },
+        {
+          "path": "setuhaul/api.py",
+          "line": 56,
+          "end_line": 57,
+          "label": "middleware installed"
+        }
+      ],
+      "pos": [
+        80,
+        300
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "FastAPI app",
+      "sublabel": "uvicorn :8080",
+      "sources": [
+        {
+          "path": "setuhaul/api.py",
+          "line": 141,
+          "end_line": 150,
+          "label": "chat route"
+        },
+        {
+          "path": "setuhaul/api.py",
+          "line": 163,
+          "end_line": 179,
+          "label": "replan routes"
+        }
+      ],
+      "pos": [
+        80,
+        430
+      ]
+    },
+    {
+      "id": "handler",
+      "type": "backend",
+      "label": "Message handling",
+      "sublabel": "dedupe · safety · memory",
+      "sources": [
+        {
+          "path": "setuhaul/agent.py",
+          "line": 122,
+          "end_line": 155,
+          "label": "handle_message"
+        },
+        {
+          "path": "setuhaul/agent.py",
+          "line": 205,
+          "end_line": 233,
+          "label": "sends the turn out"
+        },
+        {
+          "path": "setuhaul/remote.py",
+          "line": 100,
+          "end_line": 137,
+          "label": "AgentCoreClient"
+        }
+      ],
+      "pos": [
+        400,
+        430
+      ]
+    },
+    {
+      "id": "internal",
+      "type": "security",
+      "label": "Internal agent API",
+      "sublabel": "bearer token, driver check",
+      "sources": [
+        {
+          "path": "setuhaul/api.py",
+          "line": 333,
+          "end_line": 344,
+          "label": "token + thread owner"
+        },
+        {
+          "path": "setuhaul/api.py",
+          "line": 348,
+          "end_line": 358,
+          "label": "tool endpoint"
+        },
+        {
+          "path": "setuhaul/access.py",
+          "line": 31,
+          "end_line": 31,
+          "label": "own auth, not demo pw"
+        }
+      ],
+      "pos": [
+        720,
+        580
+      ]
+    },
+    {
+      "id": "tools",
+      "type": "backend",
+      "label": "Agent tools",
+      "sublabel": "7 scoped tools",
+      "sources": [
+        {
+          "path": "setuhaul/tools.py",
+          "line": 238,
+          "end_line": 251,
+          "label": "tools.call dispatch"
+        },
+        {
+          "path": "setuhaul/tools.py",
+          "line": 144,
+          "end_line": 148,
+          "label": "hold_slot"
+        },
+        {
+          "path": "setuhaul/tools.py",
+          "line": 167,
+          "end_line": 175,
+          "label": "escalate tool"
+        }
+      ],
+      "pos": [
+        400,
+        580
+      ]
+    },
+    {
+      "id": "capacity",
+      "type": "backend",
+      "label": "Capacity layer",
+      "sublabel": "decides slots",
+      "sources": [
+        {
+          "path": "setuhaul/capacity.py",
+          "line": 416,
+          "end_line": 472,
+          "label": "hold_slot txn"
+        },
+        {
+          "path": "setuhaul/capacity.py",
+          "line": 475,
+          "end_line": 561,
+          "label": "confirm + email row"
+        },
+        {
+          "path": "setuhaul/capacity.py",
+          "line": 721,
+          "end_line": 793,
+          "label": "Hungarian replan"
+        }
+      ],
+      "pos": [
+        80,
+        580
+      ]
+    },
+    {
+      "id": "escalation",
+      "type": "backend",
+      "label": "Escalation",
+      "sublabel": "hand-off to a person",
+      "sources": [
+        {
+          "path": "setuhaul/escalation.py",
+          "line": 33,
+          "end_line": 98,
+          "label": "escalate + email row"
+        }
+      ],
+      "pos": [
+        400,
+        730
+      ]
+    },
+    {
+      "id": "sqlite",
+      "type": "database",
+      "label": "SQLite",
+      "sublabel": "system of record",
+      "sources": [
+        {
+          "path": "setuhaul/db.py",
+          "line": 20,
+          "end_line": 24,
+          "label": "one claim per slot"
+        },
+        {
+          "path": "setuhaul/db.py",
+          "line": 78,
+          "end_line": 92,
+          "label": "email_outbox table"
+        },
+        {
+          "path": "setuhaul/db.py",
+          "line": 113,
+          "end_line": 119,
+          "label": "connect"
+        }
+      ],
+      "pos": [
+        80,
+        730
+      ]
+    },
+    {
+      "id": "mailer",
+      "type": "backend",
+      "label": "Email sender",
+      "sublabel": "outbox, after commit",
+      "sources": [
+        {
+          "path": "setuhaul/mailer.py",
+          "line": 102,
+          "end_line": 146,
+          "label": "deliver_pending"
+        },
+        {
+          "path": "setuhaul/api.py",
+          "line": 45,
+          "end_line": 53,
+          "label": "background loop"
+        }
+      ],
+      "pos": [
+        80,
+        880
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "Agent turn",
+      "sublabel": "model + tool loop",
+      "sources": [
+        {
+          "path": "agentcore/app.py",
+          "line": 43,
+          "end_line": 49,
+          "label": "/invocations"
+        },
+        {
+          "path": "setuhaul/turn.py",
+          "line": 42,
+          "end_line": 86,
+          "label": "turn.run"
+        },
+        {
+          "path": "setuhaul/remote.py",
+          "line": 65,
+          "end_line": 95,
+          "label": "RemoteBackend"
+        }
+      ],
+      "pos": [
+        1060,
+        430
+      ]
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "label": "Guardrails",
+      "sublabel": "tool gates · reply check",
+      "sources": [
+        {
+          "path": "setuhaul/guardrails.py",
+          "line": 102,
+          "end_line": 120,
+          "label": "gate_tool"
+        },
+        {
+          "path": "setuhaul/guardrails.py",
+          "line": 166,
+          "end_line": 184,
+          "label": "check_reply"
+        },
+        {
+          "path": "setuhaul/turn.py",
+          "line": 89,
+          "end_line": 113,
+          "label": "repair or fallback"
+        }
+      ],
+      "pos": [
+        1060,
+        300
+      ]
+    },
+    {
+      "id": "llm",
+      "type": "external",
+      "label": "Claude Haiku 4.5",
+      "sublabel": "via OpenRouter",
+      "sources": [
+        {
+          "path": "setuhaul/llm.py",
+          "line": 46,
+          "end_line": 117,
+          "label": "OpenRouterModel"
+        },
+        {
+          "path": "setuhaul/llm.py",
+          "line": 142,
+          "end_line": 146,
+          "label": "Bedrock if no key"
+        }
+      ],
+      "pos": [
+        1420,
+        430
+      ]
+    },
+    {
+      "id": "upstash",
+      "type": "database",
+      "label": "Upstash Redis",
+      "sublabel": "chat memory, 24h TTL",
+      "sources": [
+        {
+          "path": "setuhaul/memory.py",
+          "line": 56,
+          "end_line": 86,
+          "label": "UpstashMemory"
+        },
+        {
+          "path": "setuhaul/memory.py",
+          "line": 89,
+          "end_line": 93,
+          "label": "chosen when keys set"
+        }
+      ],
+      "pos": [
+        720,
+        160
+      ]
+    },
+    {
+      "id": "resend",
+      "type": "external",
+      "label": "Resend",
+      "sublabel": "emails ops contacts",
+      "sources": [
+        {
+          "path": "setuhaul/mailer.py",
+          "line": 45,
+          "end_line": 66,
+          "label": "ResendMailer"
+        }
+      ],
+      "pos": [
+        1060,
+        880
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "AWS ECS Express · app + database",
+      "wraps": [
+        "gate",
+        "api",
+        "handler",
+        "internal",
+        "tools",
+        "capacity",
+        "escalation",
+        "sqlite",
+        "mailer"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "AWS Bedrock AgentCore · one micro-VM per thread",
+      "wraps": [
+        "agent",
+        "guard"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "driver-page",
+      "from": "driver",
+      "to": "page",
+      "label": "chats",
+      "variant": "emphasis"
+    },
+    {
+      "id": "ops-page",
+      "from": "ops",
+      "to": "page",
+      "label": "replan · race"
+    },
+    {
+      "id": "page-gate",
+      "from": "page",
+      "to": "gate",
+      "label": "HTTPS JSON",
+      "variant": "emphasis"
+    },
+    {
+      "id": "gate-api",
+      "from": "gate",
+      "to": "api",
+      "label": "authorized",
+      "variant": "security"
+    },
+    {
+      "id": "api-handler",
+      "from": "api",
+      "to": "handler",
+      "label": "message",
+      "variant": "emphasis"
+    },
+    {
+      "id": "handler-upstash",
+      "from": "handler",
+      "to": "upstash",
+      "label": "load · save",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "bottom"
+    },
+    {
+      "id": "handler-agent",
+      "from": "handler",
+      "to": "agent",
+      "label": "InvokeAgentRuntime",
+      "variant": "emphasis"
+    },
+    {
+      "id": "agent-guard",
+      "from": "agent",
+      "to": "guard",
+      "label": "check each step",
+      "variant": "security"
+    },
+    {
+      "id": "agent-llm",
+      "from": "agent",
+      "to": "llm",
+      "label": "converse + tools",
+      "variant": "emphasis"
+    },
+    {
+      "id": "agent-internal",
+      "from": "agent",
+      "to": "internal",
+      "label": "tool · log · note",
+      "variant": "emphasis"
+    },
+    {
+      "id": "internal-tools",
+      "from": "internal",
+      "to": "tools",
+      "label": "run as driver",
+      "variant": "security"
+    },
+    {
+      "id": "tools-capacity",
+      "from": "tools",
+      "to": "capacity",
+      "label": "find · hold · book"
+    },
+    {
+      "id": "tools-escalation",
+      "from": "tools",
+      "to": "escalation",
+      "label": "no slot"
+    },
+    {
+      "id": "api-capacity",
+      "from": "api",
+      "to": "capacity",
+      "label": "ops replan"
+    },
+    {
+      "id": "capacity-sqlite",
+      "from": "capacity",
+      "to": "sqlite",
+      "label": "write txn + email",
+      "variant": "emphasis"
+    },
+    {
+      "id": "escalation-sqlite",
+      "from": "escalation",
+      "to": "sqlite",
+      "label": "insert + email"
+    },
+    {
+      "id": "mailer-sqlite",
+      "from": "mailer",
+      "to": "sqlite",
+      "label": "read · mark outbox",
+      "variant": "dashed"
+    },
+    {
+      "id": "mailer-resend",
+      "from": "mailer",
+      "to": "resend",
+      "label": "HTTPS send",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Agent thinks remotely, app decides",
+      "items": [
+        "AgentCore runs the model and the guardrails",
+        "Every tool call runs back in the app's transaction",
+        "SQLite never leaves ECS: one slot, one booking"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Internal API",
+      "items": [
+        "Bearer token from the runtime's own environment",
+        "Tools run only for the thread's own driver",
+        "Off unless AGENT_INTERNAL_TOKEN is set"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Status",
+      "items": [
+        "Verified locally: make run-split, real model",
+        "AWS runtime waits on AgentCore account access",
+        "AGENT_RUNTIME=local keeps everything in ECS"
+      ]
+    }
+  ]
+}
